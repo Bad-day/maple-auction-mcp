@@ -2,7 +2,7 @@ import { ALLOWED_BRIDGE_ACTIONS, AllowedBridgeAction, MarketPriceRecord, MarketP
 
 /**
  * 메이플스토리 메소 단위를 한국어(조/억/만) 읽기 쉬운 문자열로 변환
- * 예: 34442630477 -> "344억 4263만 477"
+ * 예: 1234567890 -> "12억 3456만 7890"
  */
 export function formatMeso(meso: number): string {
   if (!Number.isFinite(meso) || meso === 0) return '0';
@@ -29,7 +29,7 @@ export function formatMeso(meso: number): string {
 }
 
 /**
- * 한국어 메소 표기 문자열("344억 4263만 477" 또는 "12,500,000,000")을 숫자로 파싱
+ * 한국어 메소 표기 문자열("12억 3456만 7890" 또는 "1,234,567,890")을 숫자로 파싱
  */
 export function parseKoreanMeso(text: string): number {
   if (!text) return 0;

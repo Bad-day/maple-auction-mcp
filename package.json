@@ -1,17 +1,23 @@
 {
   "name": "maple-auction-mcp-monorepo",
-  "version": "1.0.0",
+  "version": "1.3.0",
   "private": true,
   "description": "MapleStory Web Auction (auction.maplestory.nexon.com) MCP Server & Chrome Extension Bridge with Nexon Open API Spec-Up Simulator",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
-    "start": "npm --workspace=@maple-auction/mcp-server run start",
-    "test": "npm --workspace=@maple-auction/mcp-server run test"
+    "build": "tsc -b packages/mcp-server",
+    "clean": "tsc -b --clean packages/mcp-server",
+    "start": "node packages/mcp-server/dist/index.js",
+    "test": "npm run build && node --test packages/mcp-server/test/normalizer.test.mjs packages/mcp-server/test/e2e.test.mjs"
   },
   "engines": {
     "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13"
   }
 }

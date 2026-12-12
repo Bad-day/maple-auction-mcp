@@ -1,606 +1,330 @@
 import * as http from 'node:http';
 import * as crypto from 'node:crypto';
-import { Duplex } from 'node:stream';
+import { WebSocketServer, WebSocket } from 'ws';
 import {
   AllowedBridgeAction,
   assertAllowedBridgeAction,
-  AuctionItem,
-  AuctionQuotaInfo,
   AuctionStatus,
   BridgeRequest,
   BridgeResponse,
-  formatMeso,
-  MarketPriceParams,
-  MarketPriceRecord,
-  SearchAuctionParams,
-} from '../../shared/src/index.js';
+} from '@maple-auction/shared';
+import { DemoBridge } from './demo-bridge.js';
+import { log } from './log.js';
 
 interface PendingRequest {
   resolve: (resp: BridgeResponse<any>) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
-  request: BridgeRequest<any>;
+  action: AllowedBridgeAction;
 }
 
-const WS_MAGIC_STRING = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+export type DataSource = 'live' | 'demo';
 
+export interface BridgeHealth {
+  port: number;
+  listening: boolean;
+  listenError: string | null;
+  extensionConnected: boolean;
+  extensionOrigin: string | null;
+  lastHeartbeatAgeSec: number | null;
+  lastStatus: AuctionStatus | null;
+  demoMode: boolean;
+  pendingRequests: number;
+}
+
+/**
+ * MCP 서버 ↔ 크롬 확장 프로그램 브릿지.
+ *
+ * - 채널은 WebSocket(ws://127.0.0.1:<port>/ws) 하나만 사용한다. (요청 중복 실행 방지)
+ * - chrome-extension:// Origin 에서 온 연결만 허용한다. 일반 웹페이지가 localhost 로 붙어
+ *   가짜 응답을 주입하거나 요청을 가로채는 것을 막는다.
+ * - 활성 연결은 1개. 새 연결이 오면 이전 연결을 닫는다.
+ * - 확장 미연결 시 기본은 에러. MAPLE_AUCTION_DEMO_MODE=true 일 때만 데모 응답.
+ */
 export class LocalBridgeServer {
-  private server: http.Server | null = null;
-  private wsClients = new Set<Duplex>();
-  private pendingRequests = new Map<string, PendingRequest>();
-  private pollQueue: BridgeRequest<any>[] = [];
-  private lastKnownStatus: AuctionStatus | null = null;
+  private httpServer: http.Server | null = null;
+  private wss: WebSocketServer | null = null;
+  private client: WebSocket | null = null;
+  private clientOrigin: string | null = null;
+  private clientAlive = false;
+  private keepaliveTimer: NodeJS.Timeout | null = null;
+  private pending = new Map<string, PendingRequest>();
+  private lastStatus: AuctionStatus | null = null;
+  private lastHeartbeatAt = 0;
   private lastRequestTimestamp = 0;
-  private readonly minIntervalMs = 1200; // 넥슨 웹 옥션 봇 탐지 방지용 최소 간격 (1.2초)
-  private demoWishlistIds = new Set<string>(['item-1002']);
-  private demoSearchUsed = 0;
+  private listenError: string | null = null;
+  private listening = false;
+  private readonly demo = new DemoBridge();
 
-  constructor(private readonly port = Number(process.env.MAPLE_AUCTION_BRIDGE_PORT || 19595)) {}
+  /** 넥슨 웹 옥션 과호출 방지용 최소 간격 (검색/시세) */
+  private readonly minIntervalMs = 1200;
+
+  constructor(
+    private readonly port = Number(process.env.MAPLE_AUCTION_BRIDGE_PORT || 19595),
+    private readonly demoMode = process.env.MAPLE_AUCTION_DEMO_MODE === 'true',
+    private readonly allowedExtensionId = process.env.MAPLE_AUCTION_EXTENSION_ID?.trim() || null
+  ) {}
 
   public async start(): Promise<void> {
-    if (this.server) return;
+    if (this.httpServer) return;
 
-    this.server = http.createServer((req, res) => this.handleHttpRequest(req, res));
-    this.server.on('upgrade', (req, socket, head) => this.handleWsUpgrade(req, socket, head));
+    const server = http.createServer((req, res) => this.handleHttp(req, res));
+    const wss = new WebSocketServer({
+      server,
+      path: '/ws',
+      verifyClient: (info, cb) => {
+        if (this.isAllowedOrigin(info.origin)) {
+          cb(true);
+        } else {
+          log(`브릿지 연결 거부: 허용되지 않은 Origin "${info.origin}"`);
+          cb(false, 403, 'Forbidden origin');
+        }
+      },
+    });
+    wss.on('connection', (ws, req) => this.onConnection(ws, req.headers.origin ?? null));
+    wss.on('error', () => {
+      // listen 에러는 http 서버 쪽에서 처리
+    });
+
+    this.httpServer = server;
+    this.wss = wss;
 
     await new Promise<void>((resolve) => {
-      this.server!.listen(this.port, '127.0.0.1', () => {
+      const onError = (err: NodeJS.ErrnoException) => {
+        this.listening = false;
+        this.listenError =
+          err.code === 'EADDRINUSE'
+            ? `브릿지 포트 127.0.0.1:${this.port}가 이미 사용 중입니다. 다른 maple-auction MCP 서버(이전 Python 버전 포함)가 실행 중인지 확인하고 종료하세요. 포트를 바꾸려면 MAPLE_AUCTION_BRIDGE_PORT 환경변수와 확장 프로그램의 BRIDGE_PORT를 함께 변경해야 합니다.`
+            : `브릿지 서버 시작 실패: ${err.message}`;
+        log(this.listenError);
+        resolve();
+      };
+      server.once('error', onError);
+      server.listen(this.port, '127.0.0.1', () => {
+        server.off('error', onError);
+        this.listening = true;
+        log(`브릿지 대기 중: ws://127.0.0.1:${this.port}/ws (demoMode=${this.demoMode})`);
         resolve();
       });
-      this.server!.on('error', () => {
-        // 이미 포트가 사용 중인 경우에도 MCP stdio 동작은 계속되도록 허용
-        resolve();
+    });
+
+    this.keepaliveTimer = setInterval(() => this.keepalive(), 20000);
+    this.keepaliveTimer.unref();
+  }
+
+  public async stop(): Promise<void> {
+    if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
+    this.rejectAllPending(new Error('MCP 서버가 종료되었습니다.'));
+    this.client?.terminate();
+    this.client = null;
+    await new Promise<void>((resolve) => (this.wss ? this.wss.close(() => resolve()) : resolve()));
+    await new Promise<void>((resolve) =>
+      this.httpServer && this.listening ? this.httpServer.close(() => resolve()) : resolve()
+    );
+    this.httpServer = null;
+    this.wss = null;
+    this.listening = false;
+  }
+
+  public isExtensionConnected(): boolean {
+    return this.client !== null && this.client.readyState === WebSocket.OPEN;
+  }
+
+  public isDemoMode(): boolean {
+    return this.demoMode;
+  }
+
+  /** 다음 sendAction 호출이 어디서 응답을 받게 되는지 */
+  public currentDataSource(): DataSource | null {
+    if (this.isExtensionConnected()) return 'live';
+    if (this.demoMode) return 'demo';
+    return null;
+  }
+
+  public getLastStatus(): AuctionStatus | null {
+    return this.lastStatus;
+  }
+
+  public getHealth(): BridgeHealth {
+    return {
+      port: this.port,
+      listening: this.listening,
+      listenError: this.listenError,
+      extensionConnected: this.isExtensionConnected(),
+      extensionOrigin: this.clientOrigin,
+      lastHeartbeatAgeSec: this.lastHeartbeatAt
+        ? Math.round((Date.now() - this.lastHeartbeatAt) / 1000)
+        : null,
+      lastStatus: this.lastStatus,
+      demoMode: this.demoMode,
+      pendingRequests: this.pending.size,
+    };
+  }
+
+  /**
+   * 크롬 확장 브릿지로 명령 전송 (화이트리스트 검증 필수)
+   */
+  public async sendAction<TPayload, TResult>(
+    action: AllowedBridgeAction,
+    payload: TPayload,
+    timeoutMs = 15000
+  ): Promise<BridgeResponse<TResult>> {
+    assertAllowedBridgeAction(action);
+
+    if (!this.isExtensionConnected()) {
+      if (this.demoMode) {
+        return this.demo.handle<TResult>(action, payload);
+      }
+      throw new Error(this.unavailableMessage());
+    }
+
+    if (action === 'SEARCH_ITEMS' || action === 'GET_MARKET_PRICE') {
+      await this.enforceRateLimit();
+    }
+
+    const requestId = crypto.randomUUID();
+    const request: BridgeRequest<TPayload> = { requestId, action, payload, timestamp: Date.now() };
+    const client = this.client!;
+
+    return new Promise<BridgeResponse<TResult>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(requestId);
+        reject(
+          new Error(
+            `크롬 확장 응답 시간 초과 (${timeoutMs}ms, action=${action}). 옥션 탭(https://auction.maplestory.nexon.com/buy)이 열려 있고 로그인되어 있는지, 확장 설치 후 페이지를 새로고침(F5)했는지 확인하세요.`
+          )
+        );
+      }, timeoutMs);
+
+      this.pending.set(requestId, { resolve, reject, timer, action });
+      client.send(JSON.stringify(request), (err) => {
+        if (err) {
+          clearTimeout(timer);
+          this.pending.delete(requestId);
+          reject(new Error(`확장 프로그램으로 요청 전송 실패: ${err.message}`));
+        }
       });
     });
   }
 
-  public async stop(): Promise<void> {
-    for (const client of this.wsClients) {
-      client.destroy();
+  private unavailableMessage(): string {
+    if (this.listenError) return this.listenError;
+    return '크롬 확장 프로그램이 MCP 브릿지에 연결되어 있지 않습니다. (1) 크롬에 "Maple Auction MCP Bridge" 확장이 로드되어 있는지, (2) https://auction.maplestory.nexon.com/buy 탭이 열려 있고 로그인되어 있는지 확인하세요. 확장은 최대 30초 안에 자동으로 재연결합니다.';
+  }
+
+  private isAllowedOrigin(origin: string | undefined): boolean {
+    if (!origin || !origin.startsWith('chrome-extension://')) return false;
+    if (!this.allowedExtensionId) return true;
+    return origin === `chrome-extension://${this.allowedExtensionId}`;
+  }
+
+  private onConnection(ws: WebSocket, origin: string | null): void {
+    if (this.client && this.client !== ws) {
+      log('새 확장 연결이 들어와 이전 연결을 교체합니다.');
+      const old = this.client;
+      this.client = null;
+      old.close(4000, 'replaced');
+      this.rejectAllPending(new Error('확장 연결이 교체되어 요청이 취소되었습니다. 다시 시도하세요.'));
     }
-    this.wsClients.clear();
-    if (this.server) {
-      await new Promise<void>((resolve) => this.server!.close(() => resolve()));
-      this.server = null;
+    this.client = ws;
+    this.clientOrigin = origin;
+    this.clientAlive = true;
+    log(`확장 프로그램 연결됨 (${origin})`);
+
+    ws.on('pong', () => {
+      this.clientAlive = true;
+    });
+
+    ws.on('message', (raw) => {
+      this.clientAlive = true;
+      let msg: any;
+      try {
+        msg = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
+      if (msg?.type === 'PING') {
+        ws.send(JSON.stringify({ type: 'PONG', t: Date.now() }));
+        return;
+      }
+      if (msg?.type === 'HEARTBEAT') {
+        if (msg.status) this.lastStatus = msg.status as AuctionStatus;
+        this.lastHeartbeatAt = Date.now();
+        return;
+      }
+      if (typeof msg?.requestId === 'string') {
+        this.resolvePending(msg as BridgeResponse<any>);
+      }
+    });
+
+    ws.on('close', () => {
+      if (this.client === ws) {
+        this.client = null;
+        this.clientOrigin = null;
+        log('확장 프로그램 연결 종료');
+        this.rejectAllPending(new Error('처리 중 확장 프로그램 연결이 끊어졌습니다. 다시 시도하세요.'));
+      }
+    });
+    ws.on('error', (err) => log(`확장 WebSocket 오류: ${err.message}`));
+  }
+
+  private keepalive(): void {
+    const ws = this.client;
+    if (!ws) return;
+    if (!this.clientAlive) {
+      log('확장 응답 없음 → 연결 종료');
+      ws.terminate();
+      return;
+    }
+    this.clientAlive = false;
+    try {
+      ws.ping();
+    } catch {
+      // ignore
     }
   }
 
-  public isExtensionConnected(): boolean {
-    if (this.wsClients.size > 0) return true;
-    if (this.lastKnownStatus) {
-      const ageMs = Date.now() - new Date(this.lastKnownStatus.lastUpdated).getTime();
-      return ageMs < 15000;
+  private resolvePending(resp: BridgeResponse<any>): void {
+    const p = this.pending.get(resp.requestId);
+    if (!p) return;
+    clearTimeout(p.timer);
+    this.pending.delete(resp.requestId);
+    p.resolve(resp);
+  }
+
+  private rejectAllPending(err: Error): void {
+    for (const [id, p] of this.pending) {
+      clearTimeout(p.timer);
+      p.reject(err);
+      this.pending.delete(id);
     }
-    return false;
   }
 
   private async enforceRateLimit(): Promise<void> {
-    const now = Date.now();
-    const elapsed = now - this.lastRequestTimestamp;
+    const elapsed = Date.now() - this.lastRequestTimestamp;
     if (elapsed < this.minIntervalMs) {
       await new Promise((r) => setTimeout(r, this.minIntervalMs - elapsed));
     }
     this.lastRequestTimestamp = Date.now();
   }
 
-  /**
-   * 크롬 확장 브릿지로 안전하게 명령 전송 (화이트리스트 검증 필수)
-   */
-  public async sendAction<TPayload, TResult>(
-    action: AllowedBridgeAction,
-    payload: TPayload,
-    timeoutMs = 12000
-  ): Promise<BridgeResponse<TResult>> {
-    // 1. 보안 화이트리스트 가드 (구매/판매 원천 차단)
-    assertAllowedBridgeAction(action);
-
-    // 2. 레이트 리미팅
-    if (action === 'SEARCH_ITEMS' || action === 'GET_MARKET_PRICE') {
-      await this.enforceRateLimit();
-    }
-
-    // 3. 확장 프로그램이 연결되어 있으면 실제 브라우저 세션으로 전달
-    if (this.isExtensionConnected()) {
-      const requestId = crypto.randomUUID();
-      const request: BridgeRequest<TPayload> = {
-        requestId,
-        action,
-        payload,
-        timestamp: Date.now(),
-      };
-
-      return new Promise<BridgeResponse<TResult>>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          this.pendingRequests.delete(requestId);
-          reject(
-            new Error(
-              `크롬 확장 브릿지 응답 시간 초과 (${timeoutMs}ms). 크롬에서 https://auction.maplestory.nexon.com/buy 탭이 열려 있고 로그인되어 있는지 확인해주세요.`
-            )
-          );
-        }, timeoutMs);
-
-        this.pendingRequests.set(requestId, { resolve, reject, timer, request });
-
-        // WebSocket 클라이언트로 브로드캐스트 및 HTTP 폴링 큐 등록
-        const rawJson = JSON.stringify(request);
-        for (const ws of this.wsClients) {
-          this.sendWsFrame(ws, rawJson);
-        }
-        this.pollQueue.push(request);
-      });
-    }
-
-    // 4. 데모/오프라인 테스트 모드 지원
-    if (process.env.MAPLE_AUCTION_DEMO_MODE !== 'false') {
-      return this.handleDemoModeAction<TResult>(action, payload);
-    }
-
-    return {
-      requestId: crypto.randomUUID(),
-      success: false,
-      error: {
-        code: 'TAB_NOT_FOUND',
-        message:
-          '크롬 확장 프로그램 브릿지가 연결되지 않았습니다. 크롬에서 확장 프로그램을 활성화하고 https://auction.maplestory.nexon.com/buy 에 로그인해주세요.',
-      },
-      timestamp: Date.now(),
-    };
-  }
-
-  private handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-
-    if (req.method === 'GET' && req.url === '/bridge/poll') {
-      const nextReq = this.pollQueue.shift() ?? null;
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ request: nextReq }));
-      return;
-    }
-
-    if (req.method === 'POST' && (req.url === '/bridge/respond' || req.url === '/bridge/heartbeat')) {
-      let body = '';
-      req.on('data', (chunk) => {
-        body += chunk;
-      });
-      req.on('end', () => {
-        try {
-          const parsed = JSON.parse(body);
-          if (req.url === '/bridge/heartbeat') {
-            this.lastKnownStatus = parsed as AuctionStatus;
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ ok: true }));
-            return;
-          }
-          this.resolvePendingResponse(parsed as BridgeResponse<any>);
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: true }));
-        } catch (err) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: String(err) }));
-        }
-      });
-      return;
-    }
-
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(
-      JSON.stringify({
-        service: 'maple-auction-mcp-bridge',
-        extensionConnected: this.isExtensionConnected(),
-        port: this.port,
-      })
-    );
-  }
-
-  private handleWsUpgrade(req: http.IncomingMessage, socket: Duplex, _head: Buffer): void {
-    const key = req.headers['sec-websocket-key'];
-    if (!key) {
-      socket.destroy();
-      return;
-    }
-
-    const acceptKey = crypto
-      .createHash('sha1')
-      .update(key + WS_MAGIC_STRING)
-      .digest('base64');
-
-    const headers = [
-      'HTTP/1.1 101 Switching Protocols',
-      'Upgrade: websocket',
-      'Connection: Upgrade',
-      `Sec-WebSocket-Accept: ${acceptKey}`,
-      '\r\n',
-    ];
-    socket.write(headers.join('\r\n'));
-    this.wsClients.add(socket);
-
-    socket.on('data', (buffer: Buffer) => {
-      const messages = this.decodeWsFrames(buffer);
-      for (const msg of messages) {
-        try {
-          const parsed = JSON.parse(msg);
-          if (parsed.type === 'HEARTBEAT' && parsed.status) {
-            this.lastKnownStatus = parsed.status as AuctionStatus;
-          } else if (parsed.requestId) {
-            this.resolvePendingResponse(parsed as BridgeResponse<any>);
-          }
-        } catch {
-          // ignore malformed frames
-        }
-      }
-    });
-
-    socket.on('close', () => this.wsClients.delete(socket));
-    socket.on('error', () => this.wsClients.delete(socket));
-  }
-
-  private sendWsFrame(socket: Duplex, text: string): void {
-    const payload = Buffer.from(text, 'utf8');
-    const len = payload.length;
-    let header: Buffer;
-    if (len < 126) {
-      header = Buffer.alloc(2);
-      header[0] = 0x81;
-      header[1] = len;
-    } else if (len < 65536) {
-      header = Buffer.alloc(4);
-      header[0] = 0x81;
-      header[1] = 126;
-      header.writeUInt16BE(len, 2);
-    } else {
-      header = Buffer.alloc(10);
-      header[0] = 0x81;
-      header[1] = 127;
-      header.writeBigUInt64BE(BigInt(len), 2);
-    }
-    socket.write(Buffer.concat([header, payload]));
-  }
-
-  private decodeWsFrames(buffer: Buffer): string[] {
-    const results: string[] = [];
-    let offset = 0;
-    while (offset + 2 <= buffer.length) {
-      const opcode = buffer[offset] & 0x0f;
-      if (opcode === 0x08) break; // close frame
-      const isMasked = (buffer[offset + 1] & 0x80) !== 0;
-      let payloadLen = buffer[offset + 1] & 0x7f;
-      offset += 2;
-
-      if (payloadLen === 126) {
-        if (offset + 2 > buffer.length) break;
-        payloadLen = buffer.readUInt16BE(offset);
-        offset += 2;
-      } else if (payloadLen === 127) {
-        if (offset + 8 > buffer.length) break;
-        payloadLen = Number(buffer.readBigUInt64BE(offset));
-        offset += 8;
-      }
-
-      let maskKey: Buffer | null = null;
-      if (isMasked) {
-        if (offset + 4 > buffer.length) break;
-        maskKey = buffer.subarray(offset, offset + 4);
-        offset += 4;
-      }
-
-      if (offset + payloadLen > buffer.length) break;
-      const payload = Buffer.from(buffer.subarray(offset, offset + payloadLen));
-      offset += payloadLen;
-
-      if (isMasked && maskKey) {
-        for (let i = 0; i < payload.length; i++) {
-          payload[i] ^= maskKey[i % 4];
-        }
-      }
-
-      if (opcode === 0x01) {
-        results.push(payload.toString('utf8'));
-      }
-    }
-    return results;
-  }
-
-  private resolvePendingResponse(resp: BridgeResponse<any>): void {
-    const pending = this.pendingRequests.get(resp.requestId);
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    this.pendingRequests.delete(resp.requestId);
-    pending.resolve(resp);
-  }
-
-  /**
-   * 브라우저 미연결 시에도 기능 검증과 시뮬레이션이 가능하도록 사용자 스크린샷("낑선", 344억 메소) 기반 샘플 데이터 제공
-   */
-  private handleDemoModeAction<TResult>(
-    action: AllowedBridgeAction,
-    payload: any
-  ): BridgeResponse<TResult> {
-    const quota: AuctionQuotaInfo = {
-      searchUsed: this.demoSearchUsed,
-      searchLimit: 100,
-      searchRemaining: Math.max(0, 100 - this.demoSearchUsed),
-      sellUsed: 0,
-      sellLimit: 20,
-    };
-
-    const sampleItems: AuctionItem[] = [
-      {
-        itemId: 'item-1001',
-        itemName: '아케인셰이드 너클',
-        itemPart: '무기',
-        category: '무기',
-        subCategory: '너클',
-        starforce: 22,
-        price: 185_0000_0000,
-        priceFormatted: formatMeso(185_0000_0000),
-        quantity: 1,
-        potential: {
-          grade: '레전드리',
-          options: [
-            '보스 몬스터 공격 시 데미지 +40%',
-            '보스 몬스터 공격 시 데미지 +40%',
-            '공격력 +12%',
-          ],
-        },
-        additionalPotential: {
-          grade: '레전드리',
-          options: ['공격력 +12%', '공격력 +9%', '보스 몬스터 공격 시 데미지 +18%'],
-        },
-        totalOptions: {
-          str: 410,
-          dex: 250,
-          allStatPct: 6,
-          attackPower: 742,
-          bossDamagePct: 30,
-          ignoreDefensePct: 20,
-        },
-        bonusStatSummary: '1추(공격력 +133) + 보공 10% + 올스탯 6%',
-        combatPowerDelta: 6850000,
-        remainingTime: '38시간 15분',
-        world: '스카니아',
-        isWishlisted: this.demoWishlistIds.has('item-1001'),
-        auctionPageUrl: 'https://auction.maplestory.nexon.com/buy',
-      },
-      {
-        itemId: 'item-1002',
-        itemName: '아케인셰이드 무투장갑',
-        itemPart: '장갑',
-        category: '방어구',
-        subCategory: '장갑',
-        starforce: 22,
-        price: 112_0000_0000,
-        priceFormatted: formatMeso(112_0000_0000),
-        quantity: 1,
-        potential: {
-          grade: '레전드리',
-          options: ['크리티컬 데미지 +8%', '크리티컬 데미지 +8%', 'STR +9%'],
-        },
-        additionalPotential: {
-          grade: '유니크',
-          options: ['크리티컬 데미지 +3%', 'STR +7%', '공격력 +14'],
-        },
-        totalOptions: {
-          str: 315,
-          dex: 165,
-          allStatPct: 6,
-          attackPower: 118,
-        },
-        bonusStatSummary: 'STR +72, 올스탯 +6% (152급)',
-        combatPowerDelta: 5420000,
-        remainingTime: '19시간 40분',
-        world: '스카니아',
-        isWishlisted: this.demoWishlistIds.has('item-1002'),
-        auctionPageUrl: 'https://auction.maplestory.nexon.com/buy',
-      },
-      {
-        itemId: 'item-1003',
-        itemName: '하이네스 워리어헬름',
-        itemPart: '모자',
-        category: '방어구',
-        subCategory: '모자',
-        starforce: 22,
-        price: 68_0000_0000,
-        priceFormatted: formatMeso(68_0000_0000),
-        quantity: 1,
-        potential: {
-          grade: '레전드리',
-          options: ['STR +12%', 'STR +9%', '올스탯 +9%'],
-        },
-        additionalPotential: {
-          grade: '유니크',
-          options: ['STR +7%', 'STR +5%', '공격력 +11'],
-        },
-        totalOptions: {
-          str: 325,
-          dex: 150,
-          allStatPct: 6,
-          attackPower: 98,
-          ignoreDefensePct: 10,
-        },
-        bonusStatSummary: 'STR +80, 올스탯 +6% (160급)',
-        combatPowerDelta: 4150000,
-        remainingTime: '44시간 05분',
-        world: '스카니아',
-        isWishlisted: this.demoWishlistIds.has('item-1003'),
-        auctionPageUrl: 'https://auction.maplestory.nexon.com/buy',
-      },
-    ];
-
-    if (action === 'GET_STATUS') {
-      const status: AuctionStatus = {
-        connected: this.isExtensionConnected(),
-        loggedIn: true,
-        pageUrl: 'https://auction.maplestory.nexon.com/buy',
-        character: {
-          name: '낑선',
-          world: '스카니아',
-          level: 293,
-          job: '아크',
-          combatPower: 97618592,
-          combatPowerFormatted: '9761만 8592',
-          mvpGrade: 'MVP',
-        },
-        currency: {
-          meso: 344_4263_0477,
-          mesoFormatted: '344억 4263만 477',
-          maplePoint: 343,
-        },
-        quota,
-        capturedEndpoints: [
-          'POST https://auction.maplestory.nexon.com/api/buy/search',
-          'POST https://auction.maplestory.nexon.com/api/market/history',
-          'GET https://auction.maplestory.nexon.com/api/wishlist',
-          'POST https://auction.maplestory.nexon.com/api/wishlist/toggle',
-        ],
-        lastUpdated: new Date().toISOString(),
-      };
-      return { requestId: crypto.randomUUID(), success: true, data: status as unknown as TResult, timestamp: Date.now() };
-    }
-
-    if (action === 'SEARCH_ITEMS') {
-      this.demoSearchUsed = Math.min(100, this.demoSearchUsed + 1);
-      const updatedQuota: AuctionQuotaInfo = {
-        ...quota,
-        searchUsed: this.demoSearchUsed,
-        searchRemaining: Math.max(0, 100 - this.demoSearchUsed),
-      };
-      const params = payload as SearchAuctionParams;
-      const matched = sampleItems.filter((it) =>
-        it.itemName.includes(params.itemName.trim()) || params.itemName.trim() === '아케인셰이드'
+  /** 진단용: GET http://127.0.0.1:<port>/health */
+  private handleHttp(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (req.method === 'GET' && (req.url === '/health' || req.url === '/')) {
+      const h = this.getHealth();
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(
+        JSON.stringify({
+          service: 'maple-auction-mcp-bridge',
+          listening: h.listening,
+          extensionConnected: h.extensionConnected,
+          lastHeartbeatAgeSec: h.lastHeartbeatAgeSec,
+          demoMode: h.demoMode,
+        })
       );
-      const resultItems = matched.length > 0 ? matched : sampleItems;
-      return {
-        requestId: crypto.randomUUID(),
-        success: true,
-        data: { items: resultItems, quota: updatedQuota } as unknown as TResult,
-        timestamp: Date.now(),
-      };
+      return;
     }
-
-    if (action === 'GET_MARKET_PRICE') {
-      this.demoSearchUsed = Math.min(100, this.demoSearchUsed + 1);
-      const updatedQuota: AuctionQuotaInfo = {
-        ...quota,
-        searchUsed: this.demoSearchUsed,
-        searchRemaining: Math.max(0, 100 - this.demoSearchUsed),
-      };
-      const params = payload as MarketPriceParams;
-      const records: MarketPriceRecord[] = [
-        {
-          tradeId: 'trade-901',
-          itemName: params.itemName,
-          starforce: 22,
-          soldPrice: 108_0000_0000,
-          soldPriceFormatted: formatMeso(108_0000_0000),
-          quantity: 1,
-          soldAt: '2026-11-07 14:22:10',
-          potential: { grade: '레전드리', options: ['크리티컬 데미지 +8%', '크리티컬 데미지 +8%', 'STR +9%'] },
-          additionalPotential: { grade: '유니크', options: ['크리티컬 데미지 +3%', 'STR +7%'] },
-          bonusStatSummary: '150급',
-          world: '스카니아',
-        },
-        {
-          tradeId: 'trade-902',
-          itemName: params.itemName,
-          starforce: 22,
-          soldPrice: 115_0000_0000,
-          soldPriceFormatted: formatMeso(115_0000_0000),
-          quantity: 1,
-          soldAt: '2026-11-06 21:10:05',
-          potential: { grade: '레전드리', options: ['크리티컬 데미지 +8%', '크리티컬 데미지 +8%', '올스탯 +9%'] },
-          additionalPotential: { grade: '유니크', options: ['크리티컬 데미지 +3%', '공격력 +12'] },
-          bonusStatSummary: '156급',
-          world: '스카니아',
-        },
-        {
-          tradeId: 'trade-903',
-          itemName: params.itemName,
-          starforce: 22,
-          soldPrice: 104_5000_0000,
-          soldPriceFormatted: formatMeso(104_5000_0000),
-          quantity: 1,
-          soldAt: '2026-11-05 19:45:30',
-          potential: { grade: '레전드리', options: ['크리티컬 데미지 +8%', 'STR +12%', 'STR +9%'] },
-          additionalPotential: { grade: '유니크', options: ['STR +7%', 'STR +5%'] },
-          bonusStatSummary: '148급',
-          world: '스카니아',
-        },
-      ];
-      return {
-        requestId: crypto.randomUUID(),
-        success: true,
-        data: { records, quota: updatedQuota } as unknown as TResult,
-        timestamp: Date.now(),
-      };
-    }
-
-    if (action === 'GET_WISHLIST') {
-      const wishlisted = sampleItems.filter((it) => this.demoWishlistIds.has(it.itemId));
-      return {
-        requestId: crypto.randomUUID(),
-        success: true,
-        data: { items: wishlisted, maxSlots: 10 } as unknown as TResult,
-        timestamp: Date.now(),
-      };
-    }
-
-    if (action === 'ADD_WISHLIST') {
-      const { itemId } = payload as { itemId: string };
-      this.demoWishlistIds.add(itemId);
-      return {
-        requestId: crypto.randomUUID(),
-        success: true,
-        data: {
-          itemId,
-          wishlistCount: this.demoWishlistIds.size,
-          wishlistMaxSlots: 10,
-        } as unknown as TResult,
-        timestamp: Date.now(),
-      };
-    }
-
-    if (action === 'REMOVE_WISHLIST') {
-      const { itemId } = payload as { itemId: string };
-      this.demoWishlistIds.delete(itemId);
-      return {
-        requestId: crypto.randomUUID(),
-        success: true,
-        data: {
-          itemId,
-          wishlistCount: this.demoWishlistIds.size,
-          wishlistMaxSlots: 10,
-        } as unknown as TResult,
-        timestamp: Date.now(),
-      };
-    }
-
-    if (action === 'FOCUS_AND_HIGHLIGHT') {
-      const { target, itemId } = payload as { target: string; itemId?: string };
-      return {
-        requestId: crypto.randomUUID(),
-        success: true,
-        data: {
-          focusedTabUrl: 'https://auction.maplestory.nexon.com/buy',
-          target,
-          highlightedItemId: itemId,
-        } as unknown as TResult,
-        timestamp: Date.now(),
-      };
-    }
-
-    return {
-      requestId: crypto.randomUUID(),
-      success: false,
-      error: { code: 'INTERNAL_ERROR', message: `Unhandled action: ${action}` },
-      timestamp: Date.now(),
-    };
+    res.writeHead(404);
+    res.end();
   }
 }

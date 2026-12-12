@@ -3,7 +3,7 @@ import {
   CharacterEquipmentSummary,
   formatMeso,
   SpecUpComparisonItem,
-} from '../../shared/src/index.js';
+} from '@maple-auction/shared';
 
 interface ParsedItemContribution {
   flatMainStat: number;

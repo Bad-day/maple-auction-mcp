@@ -1,0 +1,543 @@
+{
+ "items": [
+  {
+   "_id": "SrlCHhcEXUCB-VYt4QI19iYG_w0AjUx_STdHldCBs5U:0",
+   "tradeSn": "SrlCHhcEXUCB-VYt4QI19iYG_w0AjUx_STdHldCBs5U",
+   "subIdx": 0,
+   "isMyWorld": true,
+   "itemIcon": {
+    "fallBackUrl": "https://avatar.maplestory.nexon.com/ItemIcon/KEOCIDNG.png",
+    "encryptedLookItemId": "660697aa3504b782f4902536f5a62d60"
+   },
+   "encryptedItemId": "660697aa3504b782f4902536f5a62d60",
+   "itemName": "에테르넬 파이렛케이프",
+   "toolTipType": 4,
+   "bundleLabel": null,
+   "isAccountSharableAfterExchange": false,
+   "isCash": false,
+   "gender": "NONE",
+   "itemCode": "CtMBCmAKGwiTAxD7ARipASCpASjPDDCsGziCAUCBAUjOEBgIIBhA////////////AVgIYP///////////wGYAQagAQmwAYAiugETMTkwMC0wMS0wMSAwMDowMDowMMgBo7OsohcSMQgEEBYY6bj+////////ASDpuP7///////8BKIbrATC5yP7///////8BQIv6AUjb+gEaAiIAIgAqADIAOgBCAEoCCgBSGQjNrEMaEzIwNzktMDEtMDEgMDA6MDA6MDBo2K2EgIC7gYAgegCCAQISAA==",
+   "currentUpgradeCount": 8,
+   "starforce": 22,
+   "seedRingLevel": 0,
+   "royalSpecialType": 0,
+   "eventLabel": null,
+   "limitedLabel": null,
+   "illusionRingGrade": null,
+   "petGrade": 0,
+   "isLookChange": false,
+   "quantity": 1,
+   "price": "81000000000",
+   "pricePerItem": "81000000000",
+   "wishlistCount": 0,
+   "endDate": "2026-12-13T13:06:36.873Z",
+   "status": "ON_SALE",
+   "tradeDate": null,
+   "isMyItem": false,
+   "isDrawNumberItem": false,
+   "isTreatSingly": true,
+   "isDrawPricePerUnit": false,
+   "isPreviewable": false,
+   "isBuyAllUnderPrice": false,
+   "isTradeOnceItem": true,
+   "isRechargeableItem": false,
+   "priceDrawType": "Equip",
+   "bundleCount": null,
+   "attackPowerDiff": 28106865,
+   "attackPowerDiffPerSlot": null,
+   "toolTip": {
+    "starforce": 22,
+    "starforceMax": 30,
+    "titleInfo": {
+     "titleType": 0,
+     "title": "",
+     "isMeister": false,
+     "isMasterItem": false
+    },
+    "itemIcon": {
+     "fallBackUrl": "https://avatar.maplestory.nexon.com/ItemIcon/KEOCIDNG.png",
+     "encryptedLookItemId": "660697aa3504b782f4902536f5a62d60"
+    },
+    "isProtected": false,
+    "isProtectedGreenZone": false,
+    "isPermanentlyAttributed": false,
+    "isAmazingHyperUpgradeUsed": false,
+    "vestige": false,
+    "itemName": "에테르넬 파이렛케이프",
+    "itemDesc": null,
+    "faceEmotionLook": null,
+    "gradeInfo": {
+     "isSpecialGrade": false,
+     "royalSpecialType": 0,
+     "eventLabel": null,
+     "limitedLabel": null
+    },
+    "cashDesc": [],
+    "tradeDesc": [
+     "1회 교환 가능 (거래 후 교환 불가)",
+     "(가위 사용 잔여 횟수 : 9 / 10)"
+    ],
+    "expireDesc": "",
+    "abilityExpireDesc": [],
+    "attackPower": null,
+    "categories": [
+     "방어구",
+     "망토"
+    ],
+    "lookItem": null,
+    "reqJob": "해적",
+    "unwearableJobNames": [],
+    "reqLevel": 250,
+    "reqGender": null,
+    "androidPreview": null,
+    "androidGrade": null,
+    "setEffects": [
+     "에테르넬 세트(해적)"
+    ],
+    "setItemInfo": {
+     "encryptedSetItemId": "75cba240d509fed56fabbc7018e6b944",
+     "setItemName": "에테르넬 세트(해적)",
+     "completeCount": 8,
+     "parts": [
+      {
+       "typeName": "모자",
+       "representName": "에테르넬 파이렛햇",
+       "itemIds": [
+        "bb396be18f5365088ce98a1134b66987"
+       ],
+       "memberNames": []
+      },
+      {
+       "typeName": "상의",
+       "representName": "에테르넬 파이렛코트",
+       "itemIds": [
+        "c9972188c64cf02e8d12e50555c560ec"
+       ],
+       "memberNames": []
+      },
+      {
+       "typeName": "하의",
+       "representName": "에테르넬 파이렛팬츠",
+       "itemIds": [
+        "197035d0f0c027d97488176a74e21c97"
+       ],
+       "memberNames": []
+      },
+      {
+       "typeName": "어깨장식",
+       "representName": "에테르넬 파이렛숄더",
+       "itemIds": [
+        "9f673348455d20f2b123e821f23d5f28"
+       ],
+       "memberNames": []
+      },
+      {
+       "typeName": "장갑",
+       "representName": "에테르넬 파이렛글러브",
+       "itemIds": [
+        "552182426757f39d4a48cd51343526cf"
+       ],
+       "memberNames": []
+      },
+      {
+       "typeName": "신발",
+       "representName": "에테르넬 파이렛슈즈",
+       "itemIds": [
+        "b1f9e681d5d7febcfba1c8d745371d85"
+       ],
+       "memberNames": []
+      },
+      {
+       "typeName": "망토",
+       "representName": "에테르넬 파이렛케이프",
+       "itemIds": [
+        "660697aa3504b782f4902536f5a62d60"
+       ],
+       "memberNames": []
+      },
+      {
+       "typeName": "무기",
+       "representName": "제네시스 또는 데스티니 무기 중 택1",
+       "itemIds": [
+        "678d7d2525e353fdf880761f014e98a1",
+        "0f54d54053b0e5a22c917589f352ab42",
+        "805e065da7f539d084251fd6c9714dd2",
+        "dcdeb180afa8617d9b6e8833193b42a2",
+        "a99eb651721c4700715b176a6d38afe4",
+        "d8720cf552b5711a6fa1ba2005d86dea",
+        "977b457e24da7af36dabad8d1e7d3308",
+        "b8e2d9f800d5193340d1e08c3dcca530",
+        "6dd9658a90e29112cc24dc2793f47815",
+        "eb57b7e56b50bfd65fbaab3ba3a84398",
+        "562d2174980afe30cc5bfc9643b8a183",
+        "143c7c4c5acd6109af62f50196813f1f",
+        "1cd25aab809ee95d0e786b7913cc3785",
+        "fe53c3e736e7edbb181b3db7d1badbe3",
+        "94ebf5572982509abda8b3152ef2f1b8"
+       ],
+       "memberNames": []
+      }
+     ],
+     "effects": [
+      {
+       "partsCount": 2,
+       "descriptions": [
+        "최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 3,
+       "descriptions": [
+        "올스탯  +50",
+        "공격력 / 마력  +40",
+        "방어력  +600",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 4,
+       "descriptions": [
+        "최대 HP / 최대 MP  +15%",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 5,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "몬스터 방어율 무시 +20%"
+       ]
+      },
+      {
+       "partsCount": 6,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 7,
+       "descriptions": [
+        "올스탯  +50, 최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 8,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      }
+     ]
+    },
+    "skillNames": null,
+    "seedRingType": 0,
+    "seedRingTotalInfo": null,
+    "seedRingLevel": 0,
+    "attackSpeed": null,
+    "durability": null,
+    "stat": {
+     "reduceReq": 0,
+     "incReq": 0,
+     "arc": 0,
+     "aut": 0,
+     "str": 403,
+     "dex": 251,
+     "int": 169,
+     "luk": 169,
+     "all": 6,
+     "mhp": 1615,
+     "mmp": 3500,
+     "hpr": 0,
+     "mpr": 0,
+     "mdf": 0,
+     "pad": 130,
+     "mad": 129,
+     "pdd": 2126,
+     "speed": 0,
+     "jump": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0,
+     "addExpr": 0,
+     "expRate": 0,
+     "srExpRate": 0,
+     "srMesoRate": 0,
+     "srDropRate": 0,
+     "pqExpRate": 0,
+     "chuc": 22,
+     "craft": 0
+    },
+    "baseStat": {
+     "reduceReq": 0,
+     "incReq": 0,
+     "arc": 0,
+     "aut": 0,
+     "str": 50,
+     "dex": 50,
+     "int": 50,
+     "luk": 50,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "hpr": 0,
+     "mpr": 0,
+     "mdf": 0,
+     "pad": 9,
+     "mad": 9,
+     "pdd": 600,
+     "speed": 0,
+     "jump": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0,
+     "addExpr": 0,
+     "expRate": 0,
+     "srExpRate": 0,
+     "srMesoRate": 0,
+     "srDropRate": 0,
+     "pqExpRate": 0,
+     "chuc": 0,
+     "craft": 0
+    },
+    "starforceStat": {
+     "reduceReq": 0,
+     "incReq": 0,
+     "arc": 0,
+     "aut": 0,
+     "str": 159,
+     "dex": 159,
+     "int": 119,
+     "luk": 119,
+     "all": 0,
+     "mhp": 255,
+     "mmp": 0,
+     "hpr": 0,
+     "mpr": 0,
+     "mdf": 0,
+     "pad": 120,
+     "mad": 120,
+     "pdd": 1406,
+     "speed": 0,
+     "jump": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0,
+     "addExpr": 0,
+     "expRate": 0,
+     "srExpRate": 0,
+     "srMesoRate": 0,
+     "srDropRate": 0,
+     "pqExpRate": 0,
+     "chuc": 0,
+     "craft": 0
+    },
+    "upgradeStat": {
+     "reduceReq": 0,
+     "incReq": 0,
+     "arc": 0,
+     "aut": 0,
+     "str": 80,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 1360,
+     "mmp": 0,
+     "hpr": 0,
+     "mpr": 0,
+     "mdf": 0,
+     "pad": 1,
+     "mad": 0,
+     "pdd": 120,
+     "speed": 0,
+     "jump": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0,
+     "addExpr": 0,
+     "expRate": 0,
+     "srExpRate": 0,
+     "srMesoRate": 0,
+     "srDropRate": 0,
+     "pqExpRate": 0,
+     "chuc": 0,
+     "craft": 0
+    },
+    "exOptionStat": {
+     "reduceReq": 0,
+     "incReq": 0,
+     "arc": 0,
+     "aut": 0,
+     "str": 114,
+     "dex": 42,
+     "int": 0,
+     "luk": 0,
+     "all": 6,
+     "mhp": 0,
+     "mmp": 3500,
+     "hpr": 0,
+     "mpr": 0,
+     "mdf": 0,
+     "pad": 0,
+     "mad": 0,
+     "pdd": 0,
+     "speed": 0,
+     "jump": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0,
+     "addExpr": 0,
+     "expRate": 0,
+     "srExpRate": 0,
+     "srMesoRate": 0,
+     "srDropRate": 0,
+     "pqExpRate": 0,
+     "chuc": 0,
+     "craft": 0
+    },
+    "timeLimitedStat": {
+     "reduceReq": 0,
+     "incReq": 0,
+     "arc": 0,
+     "aut": 0,
+     "str": 0,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "hpr": 0,
+     "mpr": 0,
+     "mdf": 0,
+     "pad": 0,
+     "mad": 0,
+     "pdd": 0,
+     "speed": 0,
+     "jump": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0,
+     "addExpr": 0,
+     "expRate": 0,
+     "srExpRate": 0,
+     "srMesoRate": 0,
+     "srDropRate": 0,
+     "pqExpRate": 0,
+     "chuc": 0,
+     "craft": 0
+    },
+    "cashOptionStat": null,
+    "preventSlip": false,
+    "supportWarm": false,
+    "upgradeInfo": {
+     "disabledSummary": "",
+     "starForce": {
+      "current": 22,
+      "max": 30,
+      "canUpgrade": true,
+      "description": "스타포스 : 22성 (최대 30성)"
+     },
+     "scroll": {
+      "current": 8,
+      "remaining": 0,
+      "failure": 0,
+      "max": 8,
+      "canUpgrade": true,
+      "description": "주문서 강화 8회 (잔여 0회, 복구 가능 0회)"
+     },
+     "exOption": {
+      "sum": 23,
+      "canUpgrade": true,
+      "entries": [
+       {
+        "grade": 5,
+        "text": "최대 MP  +3500"
+       },
+       {
+        "grade": 6,
+        "text": "STR, DEX  +42"
+       },
+       {
+        "grade": 6,
+        "text": "올스탯  +6%"
+       },
+       {
+        "grade": 6,
+        "text": "STR  +72"
+       }
+      ],
+      "description": "추가옵션"
+     },
+     "potential": {
+      "grade": 4,
+      "entries": [
+       {
+        "grade": 4,
+        "text": "STR +13%"
+       },
+       {
+        "grade": 4,
+        "text": "STR +13%"
+       },
+       {
+        "grade": 3,
+        "text": "올스탯 +7%"
+       }
+      ],
+      "description": "잠재능력 : 레전드리"
+     },
+     "additionalPotential": {
+      "grade": 4,
+      "entries": [
+       {
+        "grade": 4,
+        "text": "STR +9%"
+       },
+       {
+        "grade": 3,
+        "text": "공격력 +15"
+       },
+       {
+        "grade": 3,
+        "text": "캐릭터 기준 9레벨 당 STR +1"
+       }
+      ],
+      "description": "에디셔널 잠재능력 : 레전드리"
+     }
+    },
+    "soulWeapon": null,
+    "exceptionalUpgrade": null,
+    "mvpGrade": null,
+    "attributeInfo": {
+     "descs": [],
+     "itemLimit": null,
+     "seedRingLimit": null
+    },
+    "addition": null,
+    "epicDesc": null,
+    "variableStat": null,
+    "illusionRingGrade": null,
+    "descs": [],
+    "growthDescs": [],
+    "specificTargetDescs": [],
+    "prismColorInfo": null,
+    "prismPartName": null,
+    "prismColor": null,
+    "symbolGrowth": null,
+    "normalGrowth": null
+   }
+  }
+ ],
+ "page": 1,
+ "limit": 20,
+ "total": 1,
+ "totalPages": 1,
+ "hasNext": false
+}

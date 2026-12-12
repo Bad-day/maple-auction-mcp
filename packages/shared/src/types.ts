@@ -10,7 +10,7 @@ export type PotentialGrade = '노멀' | '레어' | '에픽' | '유니크' | '레
 
 /**
  * 웹 옥션 상단 배너 캐릭터 및 재화/쿼터 상태
- * (예: MVP 낑선 Lv.293 아크 전투력 9761만 8592 | 344억 4263만 477 메소 | 343 MP | 검색 횟수 0/100)
+ * (예: <닉네임> Lv.<레벨> <직업> 전투력 <전투력> | <보유 메소> | <메이플포인트> | 검색 횟수 0/100)
  */
 export interface AuctionCharacterInfo {
   name: string;
@@ -77,7 +77,7 @@ export interface ItemPotentialInfo {
 export interface AuctionItem {
   /** 웹 옥션 내부 매물 고유 ID */
   itemId: string;
-  /** 아이템 명칭 (예: "아케인셰이드 스태프") */
+  /** 아이템 명칭 (예: "에테르넬 파이렛케이프") */
   itemName: string;
   /** 장착 부위 또는 분류 (예: "무기", "모자", "귀고리") */
   itemPart?: string;
@@ -110,6 +110,32 @@ export interface AuctionItem {
   isWishlisted?: boolean;
   /** 웹 옥션 바로가기 URL */
   auctionPageUrl: string;
+  /** 웹 옥션 API 거래 일련번호 (찜 등록/해제에 사용) */
+  tradeSn?: string;
+  /** 묶음 매물 내 하위 인덱스 (찜 등록/해제에 사용) */
+  subIdx?: number;
+  /** 판매 상태 (ON_SALE / SOLD / EXPIRED 등) */
+  status?: string;
+  /** 판매 종료 시각 (ISO) */
+  endDate?: string;
+  /** 아이템 분류 경로 (예: ["방어구", "망토"]) */
+  categories?: string[];
+  /** 아이템 아이콘 URL */
+  iconUrl?: string;
+  /** 착용 가능 직업 */
+  reqJob?: string;
+  /** 착용 레벨 */
+  reqLevel?: number;
+  /** 내 월드 매물 여부 */
+  isMyWorld?: boolean;
+  /** 이 매물을 찜한 사람 수 */
+  wishlistCount?: number;
+  /** 추가옵션(추옵)만의 스탯 */
+  bonusStats?: ItemStatOptions;
+  /** 가위 사용 잔여 횟수 */
+  cuttableRemaining?: number;
+  /** 요청한 필터 조건 중 응답 데이터로 확인했을 때 충족하지 않는 항목 (서버 필터 검증용) */
+  unmetConditions?: string[];
 }
 
 /**
@@ -128,8 +154,21 @@ export interface SearchAuctionParams {
   potentialGrade?: PotentialGrade;
   additionalPotentialGrade?: PotentialGrade;
   potentialKeyword?: string;
+  /** 웹 옥션 상세 분류 코드 (예: "ARMOR", "ARMOR_ARMOR_CAPE", "ARMOR_ACCESSORY_RING") */
+  itemDetailCategory?: string;
+  /** 윗잠 옵션 합계 최소값 (웹 옥션 potentialOptionSum). 예: { strPercent: 30 } */
+  potentialMin?: Record<string, number>;
+  /** 아랫잠 옵션 합계 최소값 (웹 옥션 additionalPotentialOptionSum) */
+  additionalPotentialMin?: Record<string, number>;
+  /** 추가옵션 최소값 (웹 옥션 exStr, exPhysicalAttack 등). 예: { exStr: 100 } */
+  bonusStatMin?: Record<string, number>;
+  /** 가위 사용 잔여 횟수 범위 */
+  minCuttableCount?: number;
+  maxCuttableCount?: number;
   sortBy?: 'price_asc' | 'price_desc' | 'combat_power_desc' | 'starforce_desc';
   limit?: number;
+  /** 웹 옥션 결과 페이지 (1부터, 페이지마다 검색 횟수 차감 여부는 미확인) */
+  page?: number;
   forceRefresh?: boolean;
 }
 
@@ -139,6 +178,13 @@ export interface SearchAuctionResult {
   quota: AuctionQuotaInfo;
   warning?: string;
   totalCount: number;
+  /** 서버 필터 결과를 응답 데이터로 재검증한 결과 */
+  filterVerification?: FilterVerification;
+  /** 웹 옥션 전체 검색 결과 수 / 페이지 정보 */
+  serverTotal?: number;
+  page?: number;
+  totalPages?: number;
+  hasNext?: boolean;
   items: AuctionItem[];
   purchaseGuide: {
     auctionBuyUrl: string;
@@ -155,7 +201,22 @@ export interface MarketPriceParams {
   minStarforce?: number;
   maxStarforce?: number;
   potentialGrade?: PotentialGrade;
+  additionalPotentialGrade?: PotentialGrade;
+  minPrice?: number;
+  maxPrice?: number;
+  /** 웹 옥션 상세 분류 코드 (예: "ARMOR", "ARMOR_ARMOR_CAPE", "ARMOR_ACCESSORY_RING") */
+  itemDetailCategory?: string;
+  /** 윗잠 옵션 합계 최소값 (웹 옥션 potentialOptionSum). 예: { strPercent: 30 } */
+  potentialMin?: Record<string, number>;
+  /** 아랫잠 옵션 합계 최소값 (웹 옥션 additionalPotentialOptionSum) */
+  additionalPotentialMin?: Record<string, number>;
+  /** 추가옵션 최소값 (웹 옥션 exStr, exPhysicalAttack 등). 예: { exStr: 100 } */
+  bonusStatMin?: Record<string, number>;
+  /** 가위 사용 잔여 횟수 범위 */
+  minCuttableCount?: number;
+  maxCuttableCount?: number;
   limit?: number;
+  page?: number;
   forceRefresh?: boolean;
 }
 
@@ -173,6 +234,15 @@ export interface MarketPriceRecord {
   bonusStatSummary?: string;
   totalOptions?: ItemStatOptions;
   world?: string;
+  tradeSn?: string;
+  subIdx?: number;
+  categories?: string[];
+  isMyWorld?: boolean;
+  /** 거래 당시 내 캐릭터 기준 전투력 증가량 */
+  combatPowerDelta?: number;
+  bonusStats?: ItemStatOptions;
+  cuttableRemaining?: number;
+  unmetConditions?: string[];
 }
 
 export interface MarketPriceSummary {
@@ -188,12 +258,21 @@ export interface MarketPriceSummary {
   priceSpreadPct: number;
 }
 
+export interface FilterVerification {
+  checkedItems: number;
+  mismatchedItems: number;
+  /** 응답 데이터로 확인할 수 없어 검증하지 않은 조건 */
+  uncheckedConditions: string[];
+}
+
 export interface MarketPriceResult {
   fromCache: boolean;
   itemName: string;
   summary: MarketPriceSummary;
   recentTrades: MarketPriceRecord[];
   quota: AuctionQuotaInfo;
+  filterVerification?: FilterVerification;
+  serverTotal?: number;
 }
 
 /**
@@ -211,7 +290,7 @@ export interface ManageWishlistResult {
   itemId: string;
   message: string;
   wishlistCount: number;
-  wishlistMaxSlots: number;
+  wishlistMaxSlots?: number;
   directPurchaseGuide: {
     wishlistUrl: string;
     instruction: string;
@@ -317,7 +396,7 @@ export interface BridgeResponse<T = unknown> {
   success: boolean;
   data?: T;
   error?: {
-    code: 'NOT_LOGGED_IN' | 'QUOTA_EXCEEDED' | 'FORBIDDEN_ACTION' | 'TAB_NOT_FOUND' | 'NETWORK_ERROR' | 'INTERNAL_ERROR';
+    code: 'NOT_LOGGED_IN' | 'QUOTA_EXCEEDED' | 'FORBIDDEN_ACTION' | 'TAB_NOT_FOUND' | 'NETWORK_ERROR' | 'INTERNAL_ERROR' | 'NOT_IMPLEMENTED' | 'UNMAPPED_RESPONSE' | 'BRIDGE_UNAVAILABLE';
     message: string;
   };
   timestamp: number;

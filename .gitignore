@@ -5,3 +5,6 @@ __pycache__/
 .env
 .DS_Store
 character-cache.json
+.tmp-appdata/
+*.tsbuildinfo
+*.har

@@ -1,618 +1,309 @@
 #!/usr/bin/env node
-import * as readline from 'node:readline';
-import {
-  AuctionItem,
-  AuctionQuotaInfo,
-  AuctionStatus,
-  calculateMarketPriceSummary,
-  ManageWishlistParams,
-  ManageWishlistResult,
-  MarketPriceParams,
-  MarketPriceRecord,
-  MarketPriceResult,
-  OpenItemInBrowserParams,
-  OpenItemInBrowserResult,
-  SearchAuctionParams,
-  SearchAuctionResult,
-} from '../../shared/src/index.js';
-import { AuctionSearchCache } from './cache.js';
-import { LocalBridgeServer } from './bridge-server.js';
-import { NexonOpenApiClient } from './nexon-api.js';
-import { SpecUpSimulator } from './spec-simulator.js';
-
 /**
- * CLI 인자에서 --api-key 추출
+ * Maple Auction MCP 서버 (stdio)
+ *
+ * 공식 @modelcontextprotocol/sdk 기반. initialize / ping / tools/list / tools/call 등
+ * 프로토콜 처리는 SDK가 담당한다.
+ *
+ * 이 파일은 bin 엔트리이므로 조건 없이 main()을 실행한다.
+ * (이전 버전은 import.meta.url 비교로 실행 여부를 판단해, 한글 경로에서 서버가 아예 시작되지 않았다.)
  */
-function parseCliApiKey(): string | undefined {
-  const args = process.argv.slice(2);
-  const idx = args.indexOf('--api-key');
-  if (idx !== -1 && args[idx + 1]) {
-    return args[idx + 1];
-  }
-  return process.env.NEXON_OPEN_API_KEY;
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import { MapleAuctionMcpService } from './service.js';
+import { log } from './log.js';
+
+const VERSION = '1.3.0';
+
+const potentialGrade = z.enum(['노멀', '레어', '에픽', '유니크', '레전드리']);
+
+const num = (d: string) => z.number().nonnegative().optional().describe(d);
+
+/** 웹 옥션 potentialOptionSum / additionalPotentialOptionSum 키 (filter-preset 스키마 기준) */
+const potentialSumShape = {
+  strPercent: num('STR% 합계 (올스탯%를 포함해 계산됨 — 실측 확인)'),
+  dexPercent: num('DEX% 합계 (올스탯% 포함)'),
+  intPercent: num('INT% 합계 (올스탯% 포함)'),
+  lukPercent: num('LUK% 합계 (올스탯% 포함)'),
+  allStatsPercent: num('올스탯% 합계'),
+  maxHpPercent: num('최대 HP% 합계'),
+  physicalAttackPercent: num('공격력% 합계'),
+  magicAttackPercent: num('마력% 합계'),
+  bossDamagePercent: num('보스 몬스터 공격 시 데미지% 합계'),
+  ignoreMonsterDefense: num('몬스터 방어율 무시%'),
+  damagePercent: num('데미지% 합계'),
+  criticalDamagePercent: num('크리티컬 데미지% 합계'),
+  criticalPercent: num('크리티컬 확률% 합계'),
+  skillCooldownReduction: num('재사용 대기시간 감소(초)'),
+  itemDropPercent: num('아이템 드롭률% 합계'),
+  mesosObtainedPercent: num('메소 획득량% 합계'),
+  physicalAttack: num('공격력(+수치) 합계'),
+  magicAttack: num('마력(+수치) 합계'),
+  str: num('STR(+수치) 합계'),
+  dex: num('DEX(+수치) 합계'),
+  int: num('INT(+수치) 합계'),
+  luk: num('LUK(+수치) 합계'),
+  allStats: num('올스탯(+수치) 합계'),
+};
+const additionalPotentialSumShape = {
+  ...potentialSumShape,
+  strPerLevel: num('캐릭터 기준 9레벨 당 STR'),
+  dexPerLevel: num('캐릭터 기준 9레벨 당 DEX'),
+  intPerLevel: num('캐릭터 기준 9레벨 당 INT'),
+  lukPerLevel: num('캐릭터 기준 9레벨 당 LUK'),
+};
+const bonusStatShape = {
+  exStr: num('추옵 STR 최소 (아이템 추옵 STR 합, 예: 100)'),
+  exDex: num('추옵 DEX 최소'),
+  exInt: num('추옵 INT 최소'),
+  exLuk: num('추옵 LUK 최소'),
+  exPhysicalAttack: num('추옵 공격력 최소'),
+  exMagicAttack: num('추옵 마력 최소'),
+  exBossDamagePercent: num('추옵 보공% 최소'),
+  exDamagePercent: num('추옵 데미지% 최소'),
+  exAllStatsPercent: num('추옵 올스탯% 최소'),
+  exMaxHp: num('추옵 최대 HP 최소'),
+};
+
+/** 검색·시세 공통 옵션 필터 (웹 옥션 서버에서 필터링, 응답으로 재검증) */
+const optionFilterShape = {
+  itemDetailCategory: z
+    .string()
+    .optional()
+    .describe('웹 옥션 상세 분류 코드. 예: "ARMOR"(방어구 전체), "ARMOR_ARMOR_CAPE"(망토), "ARMOR_ARMOR_SHOES", "ARMOR_ACCESSORY_RING", "ARMOR_ACCESSORY_PENDANT", "ARMOR_ACCESSORY_BELT", "ARMOR_ACCESSORY_EMBLEM"'),
+  potentialMin: z.object(potentialSumShape).strict().optional().describe('윗잠 옵션 합계 최소값. 예: { "strPercent": 30 }'),
+  additionalPotentialMin: z
+    .object(additionalPotentialSumShape)
+    .strict()
+    .optional()
+    .describe('아랫잠(에디셔널) 옵션 합계 최소값. 예: { "strPercent": 6, "physicalAttack": 10 }'),
+  bonusStatMin: z.object(bonusStatShape).strict().optional().describe('추가옵션 최소값. 예: { "exStr": 100 }'),
+  minCuttableCount: z.number().int().min(0).optional().describe('가위 사용 잔여 횟수 최소'),
+  maxCuttableCount: z.number().int().min(0).optional().describe('가위 사용 잔여 횟수 최대'),
+};
+
+
+function ok(service: MapleAuctionMcpService, data: unknown, usesBridge: boolean): CallToolResult {
+  const payload = usesBridge
+    ? { dataSource: service.bridge.currentDataSource() ?? 'live', ...(data as object) }
+    : data;
+  return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
 }
 
-export class MapleAuctionMcpService {
-  public readonly cache = new AuctionSearchCache(300);
-  public readonly bridge = new LocalBridgeServer();
-  public readonly nexonApi = new NexonOpenApiClient(parseCliApiKey());
-
-  public async initialize(): Promise<void> {
-    await this.bridge.start();
-  }
-
-  public async shutdown(): Promise<void> {
-    await this.bridge.stop();
-  }
-
-  /**
-   * 1. 옥션 상태 및 남은 검색 횟수 조회
-   */
-  public async getAuctionStatus(): Promise<AuctionStatus> {
-    const resp = await this.bridge.sendAction<Record<string, never>, AuctionStatus>(
-      'GET_STATUS',
-      {}
-    );
-    if (!resp.success || !resp.data) {
-      throw new Error(resp.error?.message || '웹 옥션 상태를 가져오지 못했습니다.');
-    }
-    return resp.data;
-  }
-
-  /**
-   * 2. 경매장 매물 검색 (100회 제한 보호 캐싱 + 로컬 재필터링)
-   */
-  public async searchAuctionItems(params: SearchAuctionParams): Promise<SearchAuctionResult> {
-    const cached = this.cache.getSearchCache(params);
-    if (cached) {
-      const filtered = this.cache.filterAndSortItems(cached.items, params);
-      return {
-        fromCache: true,
-        cacheTtlSecondsRemaining: cached.ttlRemainingSec,
-        quota: cached.quota,
-        warning: AuctionSearchCache.buildQuotaWarning(cached.quota),
-        totalCount: filtered.length,
-        items: filtered,
-        purchaseGuide: {
-          auctionBuyUrl: 'https://auction.maplestory.nexon.com/buy',
-          howToBuy:
-            '직접 구매(메소 차감)는 안전을 위해 차단되어 있습니다. 마음에 드는 매물의 itemId로 manage_wishlist(action="add")를 호출해 찜목록에 담거나 open_item_in_browser를 호출해 웹 옥션에서 바로 구매하세요.',
-        },
-      };
-    }
-
-    const resp = await this.bridge.sendAction<
-      SearchAuctionParams,
-      { items: AuctionItem[]; quota: AuctionQuotaInfo }
-    >('SEARCH_ITEMS', params);
-
-    if (!resp.success || !resp.data) {
-      throw new Error(resp.error?.message || '매물 검색에 실패했습니다.');
-    }
-
-    this.cache.setSearchCache(params, resp.data.items, resp.data.quota);
-    const filtered = this.cache.filterAndSortItems(resp.data.items, params);
-
-    return {
-      fromCache: false,
-      quota: resp.data.quota,
-      warning: AuctionSearchCache.buildQuotaWarning(resp.data.quota),
-      totalCount: filtered.length,
-      items: filtered,
-      purchaseGuide: {
-        auctionBuyUrl: 'https://auction.maplestory.nexon.com/buy',
-        howToBuy:
-          '직접 구매(메소 차감)는 안전을 위해 차단되어 있습니다. 마음에 드는 매물의 itemId로 manage_wishlist(action="add")를 호출해 찜목록에 담거나 open_item_in_browser를 호출해 웹 옥션에서 바로 구매하세요.',
-      },
-    };
-  }
-
-  /**
-   * 3. 시세 탭 조회 및 통계 분석 (평균/중앙값/최저/최고가 자동 계산)
-   */
-  public async getMarketPrice(params: MarketPriceParams): Promise<MarketPriceResult> {
-    const cached = this.cache.getMarketPriceCache(params);
-    if (cached) {
-      const filtered = this.cache.filterMarketPriceRecords(cached.records, params);
-      return {
-        fromCache: true,
-        itemName: params.itemName,
-        summary: calculateMarketPriceSummary(filtered),
-        recentTrades: filtered,
-        quota: cached.quota,
-      };
-    }
-
-    const resp = await this.bridge.sendAction<
-      MarketPriceParams,
-      { records: MarketPriceRecord[]; quota: AuctionQuotaInfo }
-    >('GET_MARKET_PRICE', params);
-
-    if (!resp.success || !resp.data) {
-      throw new Error(resp.error?.message || '시세 조회에 실패했습니다.');
-    }
-
-    this.cache.setMarketPriceCache(params, resp.data.records, resp.data.quota);
-    const filtered = this.cache.filterMarketPriceRecords(resp.data.records, params);
-
-    return {
-      fromCache: false,
-      itemName: params.itemName,
-      summary: calculateMarketPriceSummary(filtered),
-      recentTrades: filtered,
-      quota: resp.data.quota,
-    };
-  }
-
-  /**
-   * 4. 찜목록 조회
-   */
-  public async getWishlist(): Promise<{
-    items: AuctionItem[];
-    maxSlots: number;
-    wishlistUrl: string;
-  }> {
-    const resp = await this.bridge.sendAction<
-      Record<string, never>,
-      { items: AuctionItem[]; maxSlots: number }
-    >('GET_WISHLIST', {});
-
-    if (!resp.success || !resp.data) {
-      throw new Error(resp.error?.message || '찜목록 조회에 실패했습니다.');
-    }
-
-    this.cache.registerItems(resp.data.items);
-    return {
-      items: resp.data.items,
-      maxSlots: resp.data.maxSlots,
-      wishlistUrl: 'https://auction.maplestory.nexon.com/buy',
-    };
-  }
-
-  /**
-   * 5. 찜 등록 / 해제 (안전한 구매 브릿지)
-   */
-  public async manageWishlist(params: ManageWishlistParams): Promise<ManageWishlistResult> {
-    const bridgeAction = params.action === 'add' ? 'ADD_WISHLIST' : 'REMOVE_WISHLIST';
-    const resp = await this.bridge.sendAction<
-      { itemId: string },
-      { itemId: string; wishlistCount: number; wishlistMaxSlots: number }
-    >(bridgeAction, { itemId: params.itemId });
-
-    if (!resp.success || !resp.data) {
-      throw new Error(resp.error?.message || '찜목록 변경에 실패했습니다.');
-    }
-
-    const isAdd = params.action === 'add';
-    return {
-      success: true,
-      action: params.action,
-      itemId: params.itemId,
-      message: isAdd
-        ? `매물(${params.itemId})을 메이플 옥션 [찜목록]에 추가했습니다. 웹 브라우저의 [찜목록] 탭에서 즉시 옵션을 확인하고 구매하실 수 있습니다.`
-        : `매물(${params.itemId})을 [찜목록]에서 제거했습니다.`,
-      wishlistCount: resp.data.wishlistCount,
-      wishlistMaxSlots: resp.data.wishlistMaxSlots,
-      directPurchaseGuide: {
-        wishlistUrl: 'https://auction.maplestory.nexon.com/buy',
-        instruction:
-          '크롬 브라우저의 메이플 옥션 상단 [찜목록] 탭을 클릭하면 방금 찜한 매물을 재검색 없이 바로 구매할 수 있습니다.',
-      },
-    };
-  }
-
-  /**
-   * 6. 브라우저 웹 옥션 화면 포커스 및 매물 하이라이트
-   */
-  public async openItemInBrowser(
-    params: OpenItemInBrowserParams
-  ): Promise<OpenItemInBrowserResult> {
-    const resp = await this.bridge.sendAction<
-      OpenItemInBrowserParams,
-      { focusedTabUrl: string; target: string; highlightedItemId?: string }
-    >('FOCUS_AND_HIGHLIGHT', params);
-
-    if (!resp.success || !resp.data) {
-      throw new Error(resp.error?.message || '브라우저 탭 포커스에 실패했습니다.');
-    }
-
-    return {
-      success: true,
-      focusedTabUrl: resp.data.focusedTabUrl,
-      highlightedItemId: resp.data.highlightedItemId,
-      message: params.itemId
-        ? `크롬 메이플 옥션 탭을 활성화하고 매물(${params.itemId})을 화면에 하이라이트했습니다. 웹 페이지에서 옵션을 확인 후 구매하세요.`
-        : `크롬 메이플 옥션 [${params.target}] 화면을 활성화했습니다 (${resp.data.focusedTabUrl}).`,
-    };
-  }
-
-  /**
-   * 7. Nexon Open API 기반 내 캐릭터 장착 장비 및 스탯 조회
-   */
-  public async getMyCharacterEquipment(characterName?: string, forceRefresh = false) {
-    let targetName = characterName?.trim();
-    if (!targetName) {
-      const status = await this.getAuctionStatus();
-      targetName = status.character?.name || '낑선';
-    }
-    return this.nexonApi.getCharacterEquipment(targetName, forceRefresh);
-  }
-
-  /**
-   * 8. 내 캐릭터 장착 장비 vs 경매장 매물 스펙업(최종 데미지 증감률 및 가성비) 비교
-   */
-  public async compareSpecUp(params: {
-    characterName?: string;
-    itemId?: string;
-    searchParams?: SearchAuctionParams;
-    targetSlot?: string;
-    sortBy?: 'damage_desc' | 'efficiency_asc';
-  }) {
-    const character = await this.getMyCharacterEquipment(params.characterName, false);
-
-    let candidates: AuctionItem[] = [];
-    if (params.itemId) {
-      const found = this.cache.getItemById(params.itemId);
-      if (found) {
-        candidates = [found];
-      }
-    }
-    if (candidates.length === 0 && params.searchParams) {
-      const searchRes = await this.searchAuctionItems(params.searchParams);
-      candidates = searchRes.items;
-    }
-    if (candidates.length === 0 && params.itemId) {
-      // 기본 캐시에 없으면 전체 데모/최근 검색을 통해 조회 시도
-      const fallbackSearch = await this.searchAuctionItems({ itemName: '아케인셰이드' });
-      const matched = fallbackSearch.items.find((i) => i.itemId === params.itemId);
-      candidates = matched ? [matched] : fallbackSearch.items;
-    }
-
-    const comparisons = candidates.map((candidate) =>
-      SpecUpSimulator.compareCandidate(character, candidate, params.targetSlot)
-    );
-
-    const sortMode = params.sortBy ?? 'damage_desc';
-    comparisons.sort((a, b) => {
-      if (sortMode === 'efficiency_asc') {
-        const effA = a.mesoPerOnePctFinalDamage ?? Number.MAX_SAFE_INTEGER;
-        const effB = b.mesoPerOnePctFinalDamage ?? Number.MAX_SAFE_INTEGER;
-        return effA - effB;
-      }
-      return b.estimatedFinalDamageChangePct - a.estimatedFinalDamageChangePct;
-    });
-
-    return {
-      character: {
-        name: character.characterName,
-        world: character.worldName,
-        job: character.characterClass,
-        level: character.characterLevel,
-        combatPower: character.combatPower,
-        mainStatName: character.mainStatName,
-        attackTypeName: character.attackTypeName,
-      },
-      comparedCount: comparisons.length,
-      comparisons,
-      purchaseGuide:
-        '가장 스펙업 효율이 좋은 매물의 itemId를 manage_wishlist(action="add")로 찜한 뒤 https://auction.maplestory.nexon.com/buy 의 [찜목록]에서 안전하게 구매하세요.',
-    };
-  }
+function fail(err: unknown): CallToolResult {
+  const message = err instanceof Error ? err.message : String(err);
+  return { isError: true, content: [{ type: 'text', text: `[오류] ${message}` }] };
 }
 
-/**
- * MCP Tool 스키마 정의 (8종)
- */
-export const MCP_TOOLS_DEFINITION = [
-  {
-    name: 'get_auction_status',
-    description:
-      '메이플스토리 웹 옥션(auction.maplestory.nexon.com) 연결 상태, 로그인된 캐릭터 정보(닉네임, 레벨, 직업, 전투력), 보유 메소/메이플포인트, 남은 일일 검색 횟수(0/100)를 조회합니다.',
-    inputSchema: {
-      type: 'object',
-      properties: {},
-    },
-  },
-  {
-    name: 'search_auction_items',
-    description:
-      '메이플 옥션에서 현재 판매 중인 아이템 매물을 검색합니다. 동일한 기본 검색어는 5분간 로컬 캐시에서 재필터링하여 일일 검색 횟수(100회 제한) 차감을 방지합니다.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        itemName: { type: 'string', description: '검색할 아이템 이름 (예: "아케인셰이드 너클")' },
-        exactMatch: { type: 'boolean', description: '아이템 이름 정확히 일치 여부' },
-        currentWorldOnly: { type: 'boolean', description: '현재 월드 매물만 검색할지 여부' },
-        category: {
-          type: 'string',
-          enum: ['방어구', '무기', '소비', '캐시', '코디', '기타'],
-          description: '대분류 카테고리',
-        },
-        subCategory: { type: 'string', description: '하위 분류 (예: "너클", "모자", "장갑")' },
-        minPrice: { type: 'number', description: '최소 가격 (메소)' },
-        maxPrice: { type: 'number', description: '최대 가격 (메소)' },
-        minStarforce: { type: 'number', description: '최소 스타포스 수치 (예: 18, 22)' },
-        maxStarforce: { type: 'number', description: '최대 스타포스 수치' },
-        potentialGrade: {
-          type: 'string',
-          enum: ['노멀', '레어', '에픽', '유니크', '레전드리'],
-          description: '잠재능력(윗잠) 등급 필터',
-        },
-        additionalPotentialGrade: {
-          type: 'string',
-          enum: ['노멀', '레어', '에픽', '유니크', '레전드리'],
-          description: '에디셔널 잠재능력(아랫잠) 등급 필터',
-        },
-        potentialKeyword: {
-          type: 'string',
-          description: '잠재옵션/추옵 키워드 필터 (예: "크리티컬 데미지", "보스 몬스터", "STR")',
-        },
-        sortBy: {
-          type: 'string',
-          enum: ['price_asc', 'price_desc', 'combat_power_desc', 'starforce_desc'],
-          description: '정렬 기준 (기본값: price_asc)',
-        },
-        limit: { type: 'number', description: '반환할 최대 매물 개수 (기본 20)' },
-        forceRefresh: {
-          type: 'boolean',
-          description: '캐시를 무시하고 웹 옥션에서 새로 검색할지 여부 (검색 횟수 1회 차감됨)',
-        },
-      },
-      required: ['itemName'],
-    },
-  },
-  {
-    name: 'get_market_price',
-    description:
-      '메이플 옥션 [시세] 탭을 통해 특정 아이템의 최근 실제 거래 완료 가격 내역과 통계(평균가, 중앙값, 최저가, 최고가)를 조회합니다.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        itemName: { type: 'string', description: '시세를 조회할 아이템 이름' },
-        exactMatch: { type: 'boolean', description: '아이템 이름 정확히 일치 여부' },
-        minStarforce: { type: 'number', description: '최소 스타포스 조건' },
-        maxStarforce: { type: 'number', description: '최대 스타포스 조건' },
-        potentialGrade: {
-          type: 'string',
-          enum: ['노멀', '레어', '에픽', '유니크', '레전드리'],
-          description: '잠재능력 등급 조건',
-        },
-        limit: { type: 'number', description: '조회할 최근 거래 건수 (기본 25)' },
-        forceRefresh: { type: 'boolean', description: '캐시 무시 여부' },
-      },
-      required: ['itemName'],
-    },
-  },
-  {
-    name: 'get_wishlist',
-    description: '현재 메이플 옥션 [찜목록]에 저장된 매물 목록과 상세 옵션, 가격을 조회합니다.',
-    inputSchema: {
-      type: 'object',
-      properties: {},
-    },
-  },
-  {
-    name: 'manage_wishlist',
-    description:
-      '마음에 드는 경매장 매물을 [찜목록]에 등록(add)하거나 해제(remove)합니다. 직접 구매 대신 찜목록에 등록한 후 웹 옥션 링크를 통해 안전하게 구매할 수 있도록 돕습니다.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        action: {
-          type: 'string',
-          enum: ['add', 'remove'],
-          description: '찜 등록("add") 또는 찜 해제("remove")',
-        },
-        itemId: { type: 'string', description: '검색 결과에서 확인한 매물 고유 ID (itemId)' },
-      },
-      required: ['action', 'itemId'],
-    },
-  },
-  {
-    name: 'open_item_in_browser',
-    description:
-      '사용자가 매물을 구매하거나 자세히 확인할 수 있도록 크롬 브라우저의 메이플 옥션 탭을 활성화하고 해당 매물(또는 찜목록)을 화면에 표시합니다.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        target: {
-          type: 'string',
-          enum: ['wishlist', 'buy', 'market'],
-          description: '이동할 탭 화면 ("wishlist": 찜목록, "buy": 구매 검색 화면, "market": 시세 화면)',
-        },
-        itemId: { type: 'string', description: '하이라이트할 매물 고유 ID (선택)' },
-      },
-      required: ['target'],
-    },
-  },
-  {
-    name: 'get_my_character_equipment',
-    description:
-      'Nexon Open API를 연동하여 내 캐릭터(또는 지정한 캐릭터명)의 현재 장착 장비 목록과 종합 능력치(주스탯, 공격력/마력, 보공, 방무, 크뎀, 전투력)를 조회합니다.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        characterName: {
-          type: 'string',
-          description: '조회할 캐릭터 닉네임 (생략 시 현재 웹 옥션에 로그인된 캐릭터 사용)',
-        },
-        forceRefresh: { type: 'boolean', description: '로컬 캐릭터 캐시를 무시하고 새로 조회할지 여부' },
-      },
-    },
-  },
-  {
-    name: 'compare_spec_up',
-    description:
-      'Nexon Open API로 조회한 내 캐릭터의 현재 장착 장비와 경매장 매물을 비교하여 교체 시 예상 최종 데미지 증감률(%)과 최종뎀 1% 상승당 소요 메소(가성비 지표)를 시뮬레이션합니다.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        characterName: {
-          type: 'string',
-          description: '비교 기준 캐릭터 닉네임 (생략 시 웹 옥션 로그인 캐릭터 사용)',
-        },
-        itemId: {
-          type: 'string',
-          description: '특정 단일 매물(itemId)만 비교할 경우 입력',
-        },
-        searchParams: {
-          type: 'object',
-          description: '검색 조건으로 매물들을 찾아 일괄 스펙업 비교할 경우 입력',
-          properties: {
-            itemName: { type: 'string' },
-            minStarforce: { type: 'number' },
-            maxPrice: { type: 'number' },
-          },
-        },
-        targetSlot: {
-          type: 'string',
-          description: '교체할 장비 부위 명시 (예: "무기", "장갑", "모자" - 생략 시 자동 추론)',
-        },
-        sortBy: {
-          type: 'string',
-          enum: ['damage_desc', 'efficiency_asc'],
-          description: '정렬 기준 ("damage_desc": 최종뎀 상승량 높은 순, "efficiency_asc": 1%당 메소 가성비 좋은 순)',
-        },
-      },
-    },
-  },
-];
+function wrap<A>(
+  service: MapleAuctionMcpService,
+  usesBridge: boolean,
+  fn: (args: A) => Promise<unknown> | unknown
+) {
+  return async (args: A): Promise<CallToolResult> => {
+    try {
+      return ok(service, await fn(args), usesBridge);
+    } catch (err) {
+      return fail(err);
+    }
+  };
+}
 
-/**
- * MCP JSON-RPC 2.0 Stdio 서버 실행기
- */
-async function startMcpStdioServer(): Promise<void> {
+export function createMcpServer(service: MapleAuctionMcpService): McpServer {
+  const server = new McpServer({ name: 'maple-auction-mcp', version: VERSION });
+
+  server.registerTool(
+    'get_bridge_health',
+    {
+      title: '브릿지 연결 진단',
+      description:
+        'MCP 서버 ↔ 크롬 확장 브릿지 연결 상태, 마지막 heartbeat, 데모 모드 여부, Nexon API 키 설정 여부를 확인합니다. 웹 옥션 검색 횟수를 소모하지 않습니다. 다른 도구가 실패하면 먼저 이 도구로 원인을 확인하세요.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    wrap(service, false, () => service.getBridgeHealth())
+  );
+
+  server.registerTool(
+    'get_auction_status',
+    {
+      title: '웹 옥션 상태',
+      description:
+        '메이플스토리 웹 옥션(auction.maplestory.nexon.com) 로그인 상태, 캐릭터 정보(닉네임/레벨/직업/전투력), 보유 메소/메이플포인트, 남은 일일 검색 횟수를 조회합니다.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    wrap(service, true, () => service.getAuctionStatus())
+  );
+
+  server.registerTool(
+    'search_auction_items',
+    {
+      title: '매물 검색',
+      description:
+        '웹 옥션에서 판매 중인 매물을 개당 가격 낮은 순으로 검색합니다(1페이지 최대 20건). 웹 옥션 검색 1회마다 일일 검색 횟수(100회)가 1회 차감되며, 같은 조건은 5분간 캐시되어 재조회 시 차감되지 않습니다. 가격·스타포스·잠재 등급·잠재 옵션 합계·추옵·가위 조건은 웹 옥션 서버에서 필터링되고, 응답 데이터로 재검증해 조건을 충족하지 않는 매물에는 unmetConditions가 표시됩니다. 결과의 serverTotal/totalPages로 전체 매물 수를 확인하고, 더 필요하면 page를 늘려 호출하세요.',
+      inputSchema: {
+        itemName: z.string().min(1).describe('검색할 아이템 이름 (예: "에테르넬 파이렛 케이프"). 띄어쓰기는 웹 옥션 검색과 동일하게 처리됨'),
+        exactMatch: z.boolean().optional().describe('아이템 이름 정확히 일치 여부'),
+        currentWorldOnly: z.boolean().optional().describe('받은 결과 중 내 월드 매물만 남김'),
+        minPrice: z.number().nonnegative().optional().describe('최소 가격 (메소)'),
+        maxPrice: z.number().nonnegative().optional().describe('최대 가격 (메소)'),
+        minStarforce: z.number().int().min(0).max(30).optional(),
+        maxStarforce: z.number().int().min(0).max(30).optional(),
+        potentialGrade: potentialGrade.optional().describe('윗잠 등급'),
+        additionalPotentialGrade: potentialGrade.optional().describe('아랫잠 등급'),
+        ...optionFilterShape,
+        potentialKeyword: z.string().optional().describe('받은 결과 안에서 잠재/추옵 텍스트 포함 여부로 추가 필터 (서버 필터 아님)'),
+        sortBy: z
+          .enum(['price_asc', 'price_desc', 'combat_power_desc', 'starforce_desc'])
+          .optional()
+          .describe('받은 페이지 안에서의 정렬 (웹 옥션 조회 자체는 항상 가격 낮은 순, 기본 price_asc)'),
+        limit: z.number().int().min(1).max(20).optional().describe('반환 개수 (최대 20, 기본 20)'),
+        page: z.number().int().min(1).optional().describe('웹 옥션 결과 페이지 (기본 1)'),
+        forceRefresh: z.boolean().optional().describe('캐시 무시 (검색 횟수 1회 차감)'),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    wrap(service, true, (args) => service.searchAuctionItems(args))
+  );
+
+  server.registerTool(
+    'get_market_price',
+    {
+      title: '시세 조회',
+      description:
+        '웹 옥션 [시세] 탭의 거래 완료 내역(최근 거래순, 1페이지 최대 20건)과 통계(평균/중앙값/최저/최고/편차율)를 조회합니다. 웹 옥션 조회 1회마다 일일 검색 횟수가 1회 차감되며 같은 조건은 5분 캐시됩니다. 통계는 반환된 거래 건만으로 계산되므로 동일 옵션 비교 시 스타포스/잠재 조건을 함께 지정하세요.',
+      inputSchema: {
+        itemName: z.string().min(1).describe('시세를 조회할 아이템 이름'),
+        exactMatch: z.boolean().optional(),
+        minStarforce: z.number().int().min(0).max(30).optional(),
+        maxStarforce: z.number().int().min(0).max(30).optional(),
+        potentialGrade: potentialGrade.optional(),
+        additionalPotentialGrade: potentialGrade.optional(),
+        minPrice: z.number().nonnegative().optional(),
+        maxPrice: z.number().nonnegative().optional(),
+        ...optionFilterShape,
+        limit: z.number().int().min(1).max(20).optional().describe('거래 건수 (최대 20, 기본 20)'),
+        page: z.number().int().min(1).optional().describe('웹 옥션 결과 페이지 (기본 1)'),
+        forceRefresh: z.boolean().optional(),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    wrap(service, true, (args) => service.getMarketPrice(args))
+  );
+
+  server.registerTool(
+    'get_wishlist',
+    {
+      title: '찜목록 조회',
+      description: '웹 옥션 [찜목록]에 저장된 매물과 옵션, 가격을 조회합니다.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    wrap(service, true, () => service.getWishlist())
+  );
+
+  server.registerTool(
+    'manage_wishlist',
+    {
+      title: '찜 등록/해제',
+      description:
+        '매물을 [찜목록]에 등록(add)하거나 해제(remove)합니다. 직접 구매는 지원하지 않으며, 찜한 매물은 사용자가 웹 옥션에서 직접 구매합니다.',
+      inputSchema: {
+        action: z.enum(['add', 'remove']),
+        itemId: z.string().min(1).describe('search_auction_items 결과의 itemId ("tradeSn:subIdx" 형식)'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    wrap(service, true, (args) => service.manageWishlist(args))
+  );
+
+  server.registerTool(
+    'open_item_in_browser',
+    {
+      title: '옥션 탭 열기',
+      description:
+        '크롬의 웹 옥션 탭을 앞으로 가져오고 [구매]/[시세]/[찜목록] 화면으로 전환합니다. itemId를 주면 해당 매물을 화면에 하이라이트합니다.',
+      inputSchema: {
+        target: z.enum(['wishlist', 'buy', 'market']),
+        itemId: z.string().optional(),
+      },
+    },
+    wrap(service, true, (args) => service.openItemInBrowser(args))
+  );
+
+  server.registerTool(
+    'get_my_character_equipment',
+    {
+      title: '캐릭터 장비/스탯',
+      description:
+        'Nexon Open API로 캐릭터의 장착 장비와 종합 능력치를 조회합니다. NEXON_OPEN_API_KEY 필요. characterName을 생략하면 웹 옥션에 로그인된 캐릭터를 사용합니다. 결과는 1시간 캐시됩니다.',
+      inputSchema: {
+        characterName: z.string().optional().describe('캐릭터 닉네임'),
+        forceRefresh: z.boolean().optional().describe('캐시 무시'),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    wrap(service, false, (args) =>
+      service.getMyCharacterEquipment(args.characterName, Boolean(args.forceRefresh))
+    )
+  );
+
+  server.registerTool(
+    'compare_spec_up',
+    {
+      title: '스펙업 비교',
+      description:
+        '현재 장착 장비와 경매장 매물을 비교해 교체 시 예상 최종 데미지 증감률(%)과 최종뎀 1%당 메소(가성비)를 근사 계산합니다. itemId(최근 검색 결과의 매물) 또는 searchParams 중 하나가 필요합니다.',
+      inputSchema: {
+        characterName: z.string().optional(),
+        itemId: z.string().optional().describe('최근 search_auction_items 결과의 매물 ID'),
+        searchParams: z
+          .object({
+            itemName: z.string().min(1),
+            minStarforce: z.number().optional(),
+            maxPrice: z.number().optional(),
+          })
+          .optional()
+          .describe('이 조건으로 검색한 매물들을 일괄 비교'),
+        targetSlot: z.string().optional().describe('교체 부위 (예: "무기", "장갑")'),
+        sortBy: z.enum(['damage_desc', 'efficiency_asc']).optional(),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    wrap(service, true, (args) => service.compareSpecUp(args))
+  );
+
+  return server;
+}
+
+async function main(): Promise<void> {
   const service = new MapleAuctionMcpService();
   await service.initialize();
 
-  const rl = readline.createInterface({
-    input: process.stdin,
-    terminal: false,
-  });
+  const server = createMcpServer(service);
+  const transport = new StdioServerTransport();
 
-  const sendResponse = (id: string | number | null, result?: unknown, error?: { code: number; message: string }) => {
-    const payload: Record<string, unknown> = {
-      jsonrpc: '2.0',
-      id,
-    };
-    if (error) {
-      payload.error = error;
-    } else {
-      payload.result = result;
-    }
-    process.stdout.write(JSON.stringify(payload) + '\n');
+  let shuttingDown = false;
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    await service.shutdown().catch(() => {});
+    process.exit(0);
   };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  // MCP 클라이언트가 종료되면 stdin이 닫힌다 → 브릿지 포트도 함께 해제
+  process.stdin.on('end', shutdown);
+  process.stdin.on('close', shutdown);
 
-  rl.on('line', async (line) => {
-    const trimmed = line.trim();
-    if (!trimmed) return;
-
-    let msg: any;
-    try {
-      msg = JSON.parse(trimmed);
-    } catch {
-      return;
-    }
-
-    const { id, method, params } = msg;
-
-    try {
-      if (method === 'initialize') {
-        sendResponse(id, {
-          protocolVersion: '2024-11-05',
-          capabilities: {
-            tools: {},
-          },
-          serverInfo: {
-            name: 'maple-auction-mcp',
-            version: '1.0.0',
-          },
-        });
-        return;
-      }
-
-      if (method === 'notifications/initialized') {
-        return;
-      }
-
-      if (method === 'tools/list') {
-        sendResponse(id, {
-          tools: MCP_TOOLS_DEFINITION,
-        });
-        return;
-      }
-
-      if (method === 'tools/call') {
-        const toolName = params?.name as string;
-        const args = (params?.arguments ?? {}) as any;
-        let output: unknown;
-
-        switch (toolName) {
-          case 'get_auction_status':
-            output = await service.getAuctionStatus();
-            break;
-          case 'search_auction_items':
-            output = await service.searchAuctionItems(args);
-            break;
-          case 'get_market_price':
-            output = await service.getMarketPrice(args);
-            break;
-          case 'get_wishlist':
-            output = await service.getWishlist();
-            break;
-          case 'manage_wishlist':
-            output = await service.manageWishlist(args);
-            break;
-          case 'open_item_in_browser':
-            output = await service.openItemInBrowser(args);
-            break;
-          case 'get_my_character_equipment':
-            output = await service.getMyCharacterEquipment(args.characterName, args.forceRefresh);
-            break;
-          case 'compare_spec_up':
-            output = await service.compareSpecUp(args);
-            break;
-          default:
-            throw new Error(`알 수 없는 MCP Tool입니다: ${toolName}`);
-        }
-
-        sendResponse(id, {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(output, null, 2),
-            },
-          ],
-        });
-        return;
-      }
-
-      if (id !== undefined) {
-        sendResponse(id, undefined, {
-          code: -32601,
-          message: `Method not found: ${method}`,
-        });
-      }
-    } catch (err: any) {
-      if (id !== undefined) {
-        sendResponse(id, {
-          isError: true,
-          content: [
-            {
-              type: 'text',
-              text: `[오류] ${err?.message || String(err)}`,
-            },
-          ],
-        });
-      }
-    }
-  });
+  await server.connect(transport);
+  log(`MCP 서버 시작 (v${VERSION})`);
 }
 
-// 직접 실행 시 Stdio 서버 구동
-if (import.meta.url && process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/'))) {
-  startMcpStdioServer().catch((err) => {
-    process.stderr.write(`Fatal error: ${String(err)}\n`);
-    process.exit(1);
-  });
-}
+main().catch((err) => {
+  log(`치명적 오류: ${err instanceof Error ? err.stack : String(err)}`);
+  process.exit(1);
+});

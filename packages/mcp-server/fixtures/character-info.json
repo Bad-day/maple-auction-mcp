@@ -1,0 +1,13 @@
+{
+ "level": 280,
+ "job": "히어로",
+ "jobCategoryNames": [
+  "전사"
+ ],
+ "attackPower": 100000000,
+ "mvpGrade": 0,
+ "tradableState": "SELLABLE",
+ "gender": 0,
+ "tradeUnavailableReason": null,
+ "sellUnavailableReason": null
+}

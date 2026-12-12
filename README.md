@@ -1,113 +1,192 @@
-# Maple Auction MCP (메이플스토리 웹 옥션 MCP 서버 & 브릿지)
+# Maple Auction MCP
 
-메이플스토리 공식 웹 옥션(`https://auction.maplestory.nexon.com/buy`)과 AI 에이전트(Claude, Cursor, Antigravity 등)를 연동하여 **매물 검색, 실거래 시세 통계 분석, 넥슨 Open API 기반 캐릭터 스펙업(최종 데미지 증감률 및 가성비) 비교, 찜목록 관리 및 구매 화면 포커스**를 수행하는 MCP 프로젝트입니다.
+메이플스토리 웹 옥션(`https://auction.maplestory.nexon.com`)을 AI 클라이언트(Claude, Cursor, Antigravity 등)에서 조회할 수 있게 해 주는 MCP 서버와 크롬 확장 프로그램입니다.
 
-> **🔒 안전 설계 (Read & Wishlist Only Guard)**
-> 계정 보호 및 메소 오소진 사고 방지를 위해 **직접 구매·판매(메소 결제) API 호출은 브릿지 및 인터셉터 레벨에서 원천 차단**되어 있습니다. 마음에 드는 매물은 AI가 **[찜목록]에 즉시 등록**하고 **웹 옥션 브라우저 탭을 활성화·하이라이트**하여 사용자가 클릭 한 번으로 안전하게 구매할 수 있도록 연결합니다.
+- 판매 중 매물 검색 (잠재·에디셔널·추옵·스타포스·가위 조건)
+- 거래 완료 시세 조회와 통계 (평균 / 중앙값 / 최저 / 최고 / 편차율)
+- 찜목록 조회·등록·해제
+- Nexon Open API 기반 캐릭터 장비 조회와 교체 시 최종 데미지 근사 비교
 
----
-
-## 1. 주요 기능 (MCP Tools 8종)
-
-| Tool 이름 | 설명 |
-| :--- | :--- |
-| `get_auction_status` | 웹 옥션 연결 상태, 로그인 캐릭터 정보(레벨/직업/전투력), 보유 메소, **남은 일일 검색 횟수(`0/100`)** 조회 |
-| `search_auction_items` | 조건별 매물 검색 + **5분 로컬 TTL 캐시 & 로컬 재필터링**으로 일일 검색 100회 차감 방지 |
-| `get_market_price` | [시세] 탭 실거래 완료 내역 조회 및 **평균가 / 중앙값 / 최저가 / 최고가 / 편차율** 자동 계산 |
-| `get_wishlist` | 현재 [찜목록]에 담긴 매물 리스트 및 상세 옵션 조회 |
-| `manage_wishlist` | 마음에 드는 매물(`itemId`)을 **[찜목록]에 추가(`add`) 또는 해제(`remove`)** 후 구매 바로가기 URL 반환 |
-| `open_item_in_browser` | 열려 있는 크롬 웹 옥션 탭을 포커스하고 해당 매물(또는 찜목록)을 화면 중앙에 하이라이트 |
-| `get_my_character_equipment` | **Nexon Open API** 연동 — 내 캐릭터의 현재 장착 장비 및 종합 스탯 조회 (영구 캐시 지원) |
-| `compare_spec_up` | **스펙업 시뮬레이터** — 현재 장착 장비 대비 경매장 매물 장착 시 **예상 최종 데미지 증감률(%)** 및 **최종뎀 1%당 소요 메소(가성비 순위)** 비교 |
+**구매와 판매는 지원하지 않습니다.** 마음에 드는 매물은 찜목록에 넣고, 사용자가 웹 옥션에서 직접 구매합니다.
 
 ---
 
-## 2. 디렉토리 구조
+## 동작 구조
 
 ```text
-Maplestory/
-├── package.json                 # Node.js / TypeScript 모노레포 루트
-├── tsconfig.base.json           # 공통 TypeScript 설정
-├── mcp_server.py                # Python 3.11+ 즉시 실행용 Standalone MCP 서버
-├── test_mcp.py                  # 전체 8종 Tool 및 보안 가드/스펙업 계산 통합 테스트
-├── packages/
-│   ├── shared/                  # 공통 타입 및 한국어 메소 포맷터, 보안 화이트리스트 가드
-│   │   └── src/
-│   │       ├── types.ts
-│   │       └── formatters.ts
-│   ├── mcp-server/              # TypeScript MCP 서버 및 로컬 WebSocket 브릿지
-│   │   └── src/
-│   │       ├── index.ts         # MCP Stdio 엔트리포인트 (8종 Tool)
-│   │       ├── bridge-server.ts # Chrome Extension 통신용 로컬 서버 (127.0.0.1:19595)
-│   │       ├── cache.ts         # 일일 100회 검색 한도 보호 캐시 및 로컬 필터
-│   │       ├── nexon-api.ts     # Nexon Open API (ocid, stat, item-equipment) 클라이언트
-│   │       └── spec-simulator.ts# 최종 데미지 증감률(%) 및 1%당 메소 가성비 계산기
-│   └── chrome-extension/        # 크롬 확장 프로그램 (Manifest V3)
-│       ├── manifest.json
-│       ├── interceptor.js       # 웹 옥션 내부 API 자동 캡처 및 결제 차단 가드
-│       ├── content.js           # 웹 옥션 DOM 파서 (검색 횟수 0/100, 매물 하이라이트)
-│       ├── background.js        # 로컬 MCP 서버 WebSocket 브릿지 및 탭 포커스 제어
-│       └── popup.html / popup.js# 연결 상태 확인 대시보드 팝업
+MCP 클라이언트 ──stdio──▶ MCP 서버 (Node.js)
+                              │  ws://127.0.0.1:19595/ws  (chrome-extension Origin만 허용)
+                              ▼
+                     크롬 확장 background.js
+                              │  chrome.tabs.sendMessage
+                              ▼
+                  옥션 탭 content.js ──CustomEvent──▶ interceptor.js (페이지 MAIN world)
+                                                          │  credentials: include
+                                                          ▼
+                                       api.mskr.nexon.com/v1/market/web/*
 ```
 
----
+- 웹 옥션 API 호출은 **로그인된 옥션 탭 안에서** 페이지 세션(쿠키)으로 이뤄집니다. MCP 서버는 계정 정보나 쿠키를 다루지 않습니다.
+- `interceptor.js`는 페이지가 보내는 요청에서 `accountId` / `worldId` / `characterId`와 클라이언트 헤더를 수집하고, 아래 허용 목록의 API만 호출합니다. 임의 URL을 호출하는 경로는 없습니다.
 
-## 3. 설치 및 실행 가이드
+| 작업 | 엔드포인트 |
+| :--- | :--- |
+| 매물 검색 | `POST items/searches/tool-tip` |
+| 시세(거래 완료) | `POST items/searches/sold/tool-tip` |
+| 찜목록 조회 / 등록 / 해제 | `GET` / `POST` / `DELETE wishlists` |
+| 남은 검색 횟수 | `GET daily-limit` |
+| 캐릭터 레벨·직업·전투력 | `GET character-info` |
 
-### Step 1: 크롬 확장 프로그램 로드
-1. 크롬 브라우저 주소창에 `chrome://extensions` 입력 후 이동합니다.
-2. 우측 상단의 **개발자 모드(Developer mode)** 토글을 켭니다.
-3. 좌측 상단의 **압축해제된 확장 프로그램을 로드합니다(Load unpacked)** 버튼을 클릭합니다.
-4. 본 프로젝트의 `packages/chrome-extension` 폴더를 선택합니다.
-5. `https://auction.maplestory.nexon.com/buy` 에 접속하여 넥슨 OTP 로그인을 완료합니다.
+- 원본 응답은 서버의 `normalizer.ts`가 내부 타입으로 변환합니다.
 
-### Step 2: MCP 클라이언트 등록 (`mcp_config.json`)
+## MCP 도구
 
-#### 방법 A: Python으로 즉시 실행 (현재 PC에 설치된 Python 3.11 활용)
-```json
-{
-  "mcpServers": {
-    "maple-auction": {
-      "command": "python",
-      "args": [
-        "c:/Users/BadDay/Desktop/프로젝트/Maplestory/mcp_server.py"
-      ],
-      "env": {
-        "NEXON_OPEN_API_KEY": "발급받은_넥슨_오픈_API_키_입력(선택)"
-      }
-    }
-  }
-}
-```
+| 도구 | 설명 | 검색 횟수 차감 |
+| :--- | :--- | :---: |
+| `get_bridge_health` | 브릿지 포트, 확장 연결, 데모 모드, API 키 상태 진단 | - |
+| `get_auction_status` | 로그인 캐릭터, 보유 메소, 남은 검색 횟수 | - |
+| `search_auction_items` | 판매 중 매물 검색 (개당 가격 낮은 순, 페이지당 최대 20건) | 1회 |
+| `get_market_price` | 거래 완료 내역과 통계 (최근 거래순, 페이지당 최대 20건) | 1회 |
+| `get_wishlist` | 찜목록 조회 | - |
+| `manage_wishlist` | 찜 등록 / 해제 (변경 후 재조회로 반영 확인) | - |
+| `open_item_in_browser` | 옥션 탭 포커스 및 구매 / 시세 / 찜목록 화면 전환 | - |
+| `get_my_character_equipment` | Nexon Open API 장비·스탯 조회 (1시간 캐시) | - |
+| `compare_spec_up` | 장착 장비 대비 매물 교체 시 최종 데미지 증감 근사 계산 | 조건 검색 시 1회 |
 
-#### 방법 B: Node.js + TypeScript 빌드 후 실행
+- 같은 조건의 검색·시세 조회는 **5분간 캐시**되어 다시 차감되지 않습니다.
+- 차감 여부는 웹 옥션 `daily-limit` 응답 변화로 확인했습니다.
+
+### 검색·시세 옵션 필터
+
+필터는 웹 옥션 서버로 그대로 전달됩니다. 응답으로 받은 매물마다 조건을 다시 계산해서, 맞지 않는 매물에는 `unmetConditions`와 경고를 붙입니다.
+
+| 파라미터 | 웹 옥션 필드 | 예시 |
+| :--- | :--- | :--- |
+| `itemDetailCategory` | `itemCategory.itemDetailCategory` | `"ARMOR"`, `"ARMOR_ARMOR_CAPE"`, `"ARMOR_ACCESSORY_RING"` |
+| `minStarforce` / `maxStarforce` | `enhancementOption.starforceMin/Max` | `22` |
+| `potentialGrade` / `additionalPotentialGrade` | `potentialGrade` / `additionalPotentialGrade` | `"레전드리"` (코드 4) |
+| `potentialMin` | `potentialOptionSum` | `{ "strPercent": 30 }` |
+| `additionalPotentialMin` | `additionalPotentialOptionSum` | `{ "strPercent": 6, "physicalAttack": 10 }` |
+| `bonusStatMin` | `exStr`, `exPhysicalAttack` 등 | `{ "exStr": 100 }` |
+| `minCuttableCount` / `maxCuttableCount` | `etcOption.cuttableCountMin/Max` | `1` |
+| `minPrice` / `maxPrice` | `price.min/max` | 메소 단위 |
+
+- **STR% / DEX% / INT% / LUK% 합계에는 올스탯%가 포함됩니다.**
+  - 실측 예: 윗잠 `STR +13%, STR +13%, 올스탯 +7%` 매물이 `strPercent ≥ 30` 조건 검색 결과에 포함됨 (13 + 13 + 7 = 33)
+
+**검증 상태**
+
+- 실제 조건 검색 요청과 키 순서까지 일치하고, 응답으로 조건 충족을 확인한 필터
+  - 키워드, 상세 분류, 스타포스 최소, 윗잠 등급, 윗잠·아랫잠 옵션 합계(`strPercent`, `physicalAttack`), 추옵 STR, 가위 횟수
+- 웹 옥션 필터 프리셋에 정의된 키를 사용하지만, 실제 요청으로는 아직 확인하지 않은 필터
+  - 가격 범위, 스타포스 최대, 아랫잠 등급, 그 외 옵션 키
+
+## 설치
+
+### 1. 빌드 (Node.js 18 이상)
+
 ```bash
 npm install
 npm run build
+npm test        # 선택: 단위 + 통합 테스트
 ```
+
+### 2. 크롬 확장 로드
+
+1. `chrome://extensions`를 엽니다.
+2. 개발자 모드를 켜고 **압축해제된 확장 프로그램을 로드합니다**를 누른 뒤, `packages/chrome-extension` 폴더를 선택합니다.
+3. 이미 로드돼 있었다면 확장의 **새로고침** 버튼을 누르고, 열려 있는 옥션 탭도 F5로 새로고침합니다.
+4. `https://auction.maplestory.nexon.com/buy`에서 로그인합니다.
+
+### 3. MCP 클라이언트 등록
+
+`<프로젝트 경로>`를 실제 경로로 바꾸세요. Windows에서는 `C:/...`처럼 슬래시를 써도 됩니다.
+
+**Claude 데스크톱**
+
+설정 파일 위치는 Windows `%APPDATA%\Claude\claude_desktop_config.json`, macOS `~/Library/Application Support/Claude/claude_desktop_config.json`입니다.
+
 ```json
 {
   "mcpServers": {
     "maple-auction": {
       "command": "node",
-      "args": [
-        "c:/Users/BadDay/Desktop/프로젝트/Maplestory/packages/mcp-server/dist/index.js"
-      ],
+      "args": ["<프로젝트 경로>/packages/mcp-server/dist/index.js"],
       "env": {
-        "NEXON_OPEN_API_KEY": "발급받은_넥슨_오픈_API_키_입력(선택)"
+        "NEXON_OPEN_API_KEY": "<선택: Nexon Open API 키>"
       }
     }
   }
 }
 ```
 
----
+**Claude Code**
 
-## 4. AI 프롬프트 사용 예시
+```bash
+claude mcp add maple-auction -e NEXON_OPEN_API_KEY=<키> -- node "<프로젝트 경로>/packages/mcp-server/dist/index.js"
+```
 
-* **매물 검색 & 시세 비교:**
-  > *"아케인셰이드 무투장갑 22성 매물 검색해주고, 최근 실거래 시세 평균가랑 비교해서 지금 올라온 매물이 적정가인지 알려줘."*
-* **내 캐릭터 스펙업 가성비 비교 (Nexon Open API 연동):**
-  > *"내 캐릭터 '낑선' 현재 장비 기준으로 경매장 매물들 스펙업 비교(compare_spec_up) 돌려서 최종 데미지 1%당 메소 가성비가 가장 좋은 부위 추천해줘."*
-* **찜 등록 및 구매 페이지 이동:**
-  > *"추천해준 장갑 매물(`item-1002`) 맘에 드는데 찜목록에 등록해주고 브라우저에서 바로 구매할 수 있게 창 띄워줘."*
+**Cursor / Antigravity 등**
+
+위와 같은 `command` / `args` / `env`를 각 클라이언트의 MCP 설정 파일에 등록합니다.
+
+### 환경변수
+
+| 변수 | 기본값 | 설명 |
+| :--- | :--- | :--- |
+| `NEXON_OPEN_API_KEY` | 없음 | [Nexon Open API](https://openapi.nexon.com) 키. 캐릭터 장비 조회와 스펙업 비교에 필요 (`--api-key` 인자로도 지정 가능) |
+| `MAPLE_AUCTION_BRIDGE_PORT` | `19595` | 브릿지 포트. 바꾸면 `background.js`의 `BRIDGE_PORT`도 같이 변경 |
+| `MAPLE_AUCTION_EXTENSION_ID` | 없음 | 지정하면 해당 확장 ID의 연결만 허용 |
+| `MAPLE_AUCTION_DEMO_MODE` | `false` | `true`면 확장이 연결되지 않았을 때 `fixtures/`의 샘플 응답을 반환 (`dataSource: "demo"` 표시) |
+
+## 사용 예시
+
+- "에테르넬 파이렛 케이프 22성 이상, 윗잠 레전드리 STR 30% 이상인 매물 찾아줘"
+- "방금 찾은 조건으로 최근 거래 시세도 보여주고, 지금 최저가가 시세보다 싼지 알려줘"
+- "가장 싼 매물 찜해 줘"
+- "찜목록 보여주고 옥션 창 띄워줘"
+- "`<캐릭터명>` 장비 기준으로 위 매물들 교체하면 최종 데미지 얼마나 오르는지 비교해줘" (Nexon Open API 키 필요)
+
+## 연결 확인과 문제 해결
+
+1. MCP 클라이언트에서 `get_bridge_health`를 호출해 `ready: true`인지 확인합니다. `false`라면 `hints`에 원인이 표시됩니다.
+2. 브라우저로 `http://127.0.0.1:19595/health`를 열어 `extensionConnected`를 확인합니다.
+3. 서버 로그는 stderr로 출력됩니다. Claude 데스크톱에서는 `logs/mcp-server-maple-auction.log`에 기록됩니다.
+
+| 증상 | 원인 / 조치 |
+| :--- | :--- |
+| `확장 프로그램이 MCP 브릿지에 연결되어 있지 않습니다` | 확장이 로드됐는지, 옥션 탭이 열려 있는지 확인. 확장은 최대 30초 안에 자동 재연결 |
+| `브릿지 포트 ... 이미 사용 중` | 다른 MCP 서버 인스턴스가 실행 중. 중복 등록을 제거하거나 포트 변경 |
+| `웹 옥션 세션 정보(...)를 아직 확보하지 못했습니다` | 확장 설치·업데이트 후 옥션 탭을 새로고침하지 않은 경우. F5 후 재시도 |
+| `[NOT_LOGGED_IN] ... HTTP 401/403` | 옥션 로그인 세션 만료. 다시 로그인 |
+| 결과에 `unmetConditions`가 있음 | 웹 옥션 필터 결과가 요청 조건과 다르게 계산됨. 해당 필터 의미를 확인 필요 |
+
+## 개발
+
+```text
+packages/
+├── shared/                  공통 타입, 메소 포맷터, 브릿지 액션 허용 목록
+├── mcp-server/
+│   ├── src/index.ts         MCP stdio 엔트리, 도구 스키마
+│   ├── src/service.ts       도구별 로직
+│   ├── src/bridge-server.ts 확장 브릿지 (WebSocket)
+│   ├── src/normalizer.ts    웹 옥션 API 요청 바디 생성, 응답 정규화, 필터 재검증
+│   ├── src/cache.ts         5분 캐시
+│   ├── src/nexon-api.ts     Nexon Open API 클라이언트
+│   ├── src/spec-simulator.ts 최종 데미지 근사 계산
+│   ├── src/demo-bridge.ts   데모 모드 응답
+│   ├── fixtures/            웹 옥션 실제 응답 형식 샘플 (계정 식별 정보 제거)
+│   └── test/                정규화 단위 테스트, MCP 통합 테스트
+└── chrome-extension/        MV3 확장 (background / content / interceptor / popup)
+```
+
+- 테스트는 `npm test`로 실행합니다.
+- 통합 테스트는 실제 MCP SDK 클라이언트로 서버를 실행하고, 크롬 확장 대신 가짜 WebSocket 클라이언트를 붙여 검증합니다.
+- 웹 옥션 API 응답 형식이 바뀌면 개발자도구에서 HAR을 내보내 `fixtures/`를 갱신합니다. 이때 `accountId`, `characterId` 같은 계정 식별 정보는 지우고 넣습니다. HAR 원본은 `.gitignore`에 포함돼 있어 커밋되지 않습니다.
+
+## 제한 사항
+
+- 웹 옥션의 비공개 내부 API를 사용합니다. 넥슨이 API를 변경하면 동작이 멈출 수 있습니다.
+- 사이트 자동화는 넥슨 이용약관상 제재 대상이 될 수 있습니다. 검색·시세 요청에는 최소 1.2초 간격 제한이 있으니, 호출 빈도를 낮게 유지하세요.
+- `compare_spec_up`의 최종 데미지 계산은 단순화한 근사식입니다. 실제 수치와 다를 수 있습니다.
+- `open_item_in_browser`의 개별 매물 하이라이트는 화면 요소 선택자가 확정되지 않아 동작하지 않을 수 있습니다.

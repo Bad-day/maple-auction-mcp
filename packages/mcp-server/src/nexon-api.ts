@@ -6,9 +6,11 @@ import {
   CharacterEquipmentSummary,
   ItemStatOptions,
   PotentialGrade,
-} from '../../shared/src/index.js';
+} from '@maple-auction/shared';
 
 const NEXON_API_BASE = 'https://open.api.nexon.com/maplestory/v1';
+/** 캐릭터 장비/스탯 캐시 유효시간 (Nexon Open API 자체 갱신 주기를 고려해 1시간) */
+const CHARACTER_CACHE_TTL_MS = 60 * 60 * 1000;
 
 const MAGE_CLASSES = new Set([
   '아크메이지(불,독)',
@@ -91,6 +93,7 @@ export class NexonOpenApiClient {
         accept: 'application/json',
         'x-nxopen-api-key': this.apiKey,
       },
+      signal: AbortSignal.timeout(10000),
     });
 
     if (!res.ok) {
@@ -109,19 +112,17 @@ export class NexonOpenApiClient {
     forceRefresh = false
   ): Promise<CharacterEquipmentSummary> {
     const normalizedName = characterName.trim();
-    if (!forceRefresh && this.memoryCache.has(normalizedName)) {
-      return this.memoryCache.get(normalizedName)!;
+    const cached = this.memoryCache.get(normalizedName);
+    if (!forceRefresh && cached) {
+      const ageMs = Date.now() - new Date(cached.fetchedAt).getTime();
+      if (Number.isFinite(ageMs) && ageMs < CHARACTER_CACHE_TTL_MS) {
+        return cached;
+      }
     }
 
     if (!this.hasApiKey()) {
-      // API 키가 없을 때 스크린샷("낑선", Lv.293 아크) 기반 또는 기본 데모 프로필 반환 가능 여부 확인
-      if (process.env.MAPLE_AUCTION_DEMO_MODE === 'true' || normalizedName === '낑선') {
-        const fallback = this.buildDemoCharacterSummary(normalizedName);
-        this.memoryCache.set(normalizedName, fallback);
-        return fallback;
-      }
       throw new Error(
-        `캐릭터 "${normalizedName}" 정보를 조회하려면 Nexon Open API 키(NEXON_OPEN_API_KEY)가 필요합니다.`
+        `캐릭터 "${normalizedName}" 정보를 조회하려면 Nexon Open API 키(NEXON_OPEN_API_KEY)가 필요합니다. https://openapi.nexon.com 에서 발급할 수 있습니다.`
       );
     }
 
@@ -130,6 +131,9 @@ export class NexonOpenApiClient {
       character_name: normalizedName,
     });
     const ocid = idResp.ocid;
+    if (!ocid) {
+      throw new Error(`캐릭터 "${normalizedName}"의 ocid를 찾을 수 없습니다. 닉네임을 확인하세요.`);
+    }
 
     // 2. 기본 정보, 스탯, 장착 장비 병렬 조회
     const [basicResp, statResp, equipResp] = await Promise.all([
@@ -274,113 +278,5 @@ export class NexonOpenApiClient {
     this.memoryCache.set(normalizedName, summary);
     this.savePersistentCache();
     return summary;
-  }
-
-  /**
-   * 사용자의 웹 옥션 스크린샷 캐릭터("낑선", Lv.293 아크, 전투력 9761만 8592) 기반 기본 프로필 생성
-   */
-  public buildDemoCharacterSummary(characterName = '낑선'): CharacterEquipmentSummary {
-    return {
-      characterName,
-      worldName: '스카니아',
-      characterClass: '아크',
-      characterLevel: 293,
-      combatPower: 97618592,
-      mainStatName: 'STR',
-      attackTypeName: '공격력',
-      currentStats: {
-        mainStat: 64500,
-        subStat: 6200,
-        attackPower: 4850,
-        magicPower: 1200,
-        bossDamagePct: 410,
-        ignoreDefensePct: 95.8,
-        damagePct: 145,
-        criticalDamagePct: 108.5,
-        finalDamagePct: 112,
-      },
-      equippedItems: {
-        무기: {
-          itemId: 'equipped:무기',
-          itemName: '아케인셰이드 너클',
-          itemPart: '무기',
-          starforce: 22,
-          price: 0,
-          priceFormatted: '장착 중',
-          quantity: 1,
-          potential: {
-            grade: '레전드리',
-            options: [
-              '보스 몬스터 공격 시 데미지 +40%',
-              '보스 몬스터 공격 시 데미지 +30%',
-              '공격력 +12%',
-            ],
-          },
-          additionalPotential: {
-            grade: '유니크',
-            options: ['공격력 +12%', '공격력 +9%', 'STR +6%'],
-          },
-          totalOptions: {
-            str: 390,
-            dex: 245,
-            allStatPct: 6,
-            attackPower: 715,
-            bossDamagePct: 30,
-            ignoreDefensePct: 20,
-          },
-          auctionPageUrl: 'https://auction.maplestory.nexon.com/buy',
-        },
-        모자: {
-          itemId: 'equipped:모자',
-          itemName: '하이네스 워리어헬름',
-          itemPart: '모자',
-          starforce: 18,
-          price: 0,
-          priceFormatted: '장착 중',
-          quantity: 1,
-          potential: {
-            grade: '유니크',
-            options: ['STR +9%', 'STR +6%', '올스탯 +6%'],
-          },
-          additionalPotential: {
-            grade: '에픽',
-            options: ['STR +4%', '공격력 +10'],
-          },
-          totalOptions: {
-            str: 235,
-            dex: 110,
-            allStatPct: 5,
-            attackPower: 52,
-            ignoreDefensePct: 10,
-          },
-          auctionPageUrl: 'https://auction.maplestory.nexon.com/buy',
-        },
-        장갑: {
-          itemId: 'equipped:장갑',
-          itemName: '아케인셰이드 무투장갑',
-          itemPart: '장갑',
-          starforce: 18,
-          price: 0,
-          priceFormatted: '장착 중',
-          quantity: 1,
-          potential: {
-            grade: '레전드리',
-            options: ['크리티컬 데미지 +8%', 'STR +12%', '최대 HP +9%'],
-          },
-          additionalPotential: {
-            grade: '에픽',
-            options: ['공격력 +11', 'STR +4%'],
-          },
-          totalOptions: {
-            str: 220,
-            dex: 115,
-            allStatPct: 5,
-            attackPower: 68,
-          },
-          auctionPageUrl: 'https://auction.maplestory.nexon.com/buy',
-        },
-      },
-      fetchedAt: new Date().toISOString(),
-    };
   }
 }
