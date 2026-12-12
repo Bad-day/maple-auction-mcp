@@ -71,6 +71,13 @@ export interface ItemPotentialInfo {
   options: string[];
 }
 
+export interface ItemSetInfo {
+  setId: string;
+  setName: string;
+  /** 세트 효과: partsCount 부위 이상 착용 시 적용되는 효과 줄 (누적) */
+  effects: Array<{ partsCount: number; lines: string[] }>;
+}
+
 /**
  * 경매장 매물 아이템 구조체
  */
@@ -130,6 +137,8 @@ export interface AuctionItem {
   isMyWorld?: boolean;
   /** 이 매물을 찜한 사람 수 */
   wishlistCount?: number;
+  /** 세트 정보 (세트 효과 계산용) */
+  setInfo?: ItemSetInfo;
   /** 추가옵션(추옵)만의 스탯 */
   bonusStats?: ItemStatOptions;
   /** 가위 사용 잔여 횟수 */
@@ -372,6 +381,7 @@ export type AllowedBridgeAction =
   | 'GET_WISHLIST'
   | 'ADD_WISHLIST'
   | 'REMOVE_WISHLIST'
+  | 'GET_EQUIPPED'
   | 'FOCUS_AND_HIGHLIGHT';
 
 export const ALLOWED_BRIDGE_ACTIONS: ReadonlySet<AllowedBridgeAction> = new Set([
@@ -381,6 +391,7 @@ export const ALLOWED_BRIDGE_ACTIONS: ReadonlySet<AllowedBridgeAction> = new Set(
   'GET_WISHLIST',
   'ADD_WISHLIST',
   'REMOVE_WISHLIST',
+  'GET_EQUIPPED',
   'FOCUS_AND_HIGHLIGHT',
 ]);
 
@@ -396,7 +407,7 @@ export interface BridgeResponse<T = unknown> {
   success: boolean;
   data?: T;
   error?: {
-    code: 'NOT_LOGGED_IN' | 'QUOTA_EXCEEDED' | 'FORBIDDEN_ACTION' | 'TAB_NOT_FOUND' | 'NETWORK_ERROR' | 'INTERNAL_ERROR' | 'NOT_IMPLEMENTED' | 'UNMAPPED_RESPONSE' | 'BRIDGE_UNAVAILABLE';
+    code: 'NOT_LOGGED_IN' | 'QUOTA_EXCEEDED' | 'RATE_LIMITED' | 'FORBIDDEN_ACTION' | 'TAB_NOT_FOUND' | 'NETWORK_ERROR' | 'INTERNAL_ERROR' | 'NOT_IMPLEMENTED' | 'UNMAPPED_RESPONSE' | 'BRIDGE_UNAVAILABLE';
     message: string;
   };
   timestamp: number;

@@ -1,0 +1,1119 @@
+{
+ "items": [
+  {
+   "pos": -1,
+   "toolTip": {
+    "itemName": "에테르넬 파이렛햇",
+    "starforce": 18,
+    "categories": [
+     "방어구",
+     "모자"
+    ],
+    "stat": {
+     "str": 300,
+     "dex": 150,
+     "int": 0,
+     "luk": 0,
+     "all": 5,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 60,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "exOptionStat": {
+     "str": 0,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 0,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "upgradeInfo": {
+     "starForce": {
+      "current": 18
+     },
+     "exOption": {
+      "entries": []
+     },
+     "potential": {
+      "grade": 4,
+      "entries": [
+       {
+        "grade": 4,
+        "text": "STR +12%"
+       },
+       {
+        "grade": 4,
+        "text": "STR +9%"
+       },
+       {
+        "grade": 4,
+        "text": "올스탯 +6%"
+       }
+      ]
+     },
+     "additionalPotential": {
+      "grade": 0,
+      "entries": []
+     }
+    },
+    "tradeDesc": [],
+    "setItemInfo": {
+     "encryptedSetItemId": "75cba240d509fed56fabbc7018e6b944",
+     "setItemName": "에테르넬 세트(해적)",
+     "completeCount": 8,
+     "effects": [
+      {
+       "partsCount": 2,
+       "descriptions": [
+        "최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 3,
+       "descriptions": [
+        "올스탯  +50",
+        "공격력 / 마력  +40",
+        "방어력  +600",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 4,
+       "descriptions": [
+        "최대 HP / 최대 MP  +15%",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 5,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "몬스터 방어율 무시 +20%"
+       ]
+      },
+      {
+       "partsCount": 6,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 7,
+       "descriptions": [
+        "올스탯  +50, 최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 8,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "pos": -5,
+   "toolTip": {
+    "itemName": "에테르넬 파이렛코트",
+    "starforce": 18,
+    "categories": [
+     "방어구",
+     "상의"
+    ],
+    "stat": {
+     "str": 280,
+     "dex": 140,
+     "int": 0,
+     "luk": 0,
+     "all": 5,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 55,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "exOptionStat": {
+     "str": 0,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 0,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "upgradeInfo": {
+     "starForce": {
+      "current": 18
+     },
+     "exOption": {
+      "entries": []
+     },
+     "potential": {
+      "grade": 4,
+      "entries": [
+       {
+        "grade": 4,
+        "text": "STR +12%"
+       },
+       {
+        "grade": 4,
+        "text": "올스탯 +6%"
+       },
+       {
+        "grade": 4,
+        "text": "STR +9%"
+       }
+      ]
+     },
+     "additionalPotential": {
+      "grade": 0,
+      "entries": []
+     }
+    },
+    "tradeDesc": [],
+    "setItemInfo": {
+     "encryptedSetItemId": "75cba240d509fed56fabbc7018e6b944",
+     "setItemName": "에테르넬 세트(해적)",
+     "completeCount": 8,
+     "effects": [
+      {
+       "partsCount": 2,
+       "descriptions": [
+        "최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 3,
+       "descriptions": [
+        "올스탯  +50",
+        "공격력 / 마력  +40",
+        "방어력  +600",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 4,
+       "descriptions": [
+        "최대 HP / 최대 MP  +15%",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 5,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "몬스터 방어율 무시 +20%"
+       ]
+      },
+      {
+       "partsCount": 6,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 7,
+       "descriptions": [
+        "올스탯  +50, 최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 8,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "pos": -6,
+   "toolTip": {
+    "itemName": "에테르넬 파이렛팬츠",
+    "starforce": 18,
+    "categories": [
+     "방어구",
+     "하의"
+    ],
+    "stat": {
+     "str": 280,
+     "dex": 140,
+     "int": 0,
+     "luk": 0,
+     "all": 5,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 55,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "exOptionStat": {
+     "str": 0,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 0,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "upgradeInfo": {
+     "starForce": {
+      "current": 18
+     },
+     "exOption": {
+      "entries": []
+     },
+     "potential": {
+      "grade": 4,
+      "entries": [
+       {
+        "grade": 4,
+        "text": "올스탯 +9%"
+       },
+       {
+        "grade": 4,
+        "text": "STR +9%"
+       },
+       {
+        "grade": 4,
+        "text": "STR +9%"
+       }
+      ]
+     },
+     "additionalPotential": {
+      "grade": 0,
+      "entries": []
+     }
+    },
+    "tradeDesc": [],
+    "setItemInfo": {
+     "encryptedSetItemId": "75cba240d509fed56fabbc7018e6b944",
+     "setItemName": "에테르넬 세트(해적)",
+     "completeCount": 8,
+     "effects": [
+      {
+       "partsCount": 2,
+       "descriptions": [
+        "최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 3,
+       "descriptions": [
+        "올스탯  +50",
+        "공격력 / 마력  +40",
+        "방어력  +600",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 4,
+       "descriptions": [
+        "최대 HP / 최대 MP  +15%",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 5,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "몬스터 방어율 무시 +20%"
+       ]
+      },
+      {
+       "partsCount": 6,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 7,
+       "descriptions": [
+        "올스탯  +50, 최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 8,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "pos": -7,
+   "toolTip": {
+    "itemName": "에테르넬 파이렛슈즈",
+    "starforce": 18,
+    "categories": [
+     "방어구",
+     "신발"
+    ],
+    "stat": {
+     "str": 290,
+     "dex": 150,
+     "int": 0,
+     "luk": 0,
+     "all": 4,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 60,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "exOptionStat": {
+     "str": 0,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 0,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "upgradeInfo": {
+     "starForce": {
+      "current": 18
+     },
+     "exOption": {
+      "entries": []
+     },
+     "potential": {
+      "grade": 4,
+      "entries": [
+       {
+        "grade": 4,
+        "text": "STR +12%"
+       },
+       {
+        "grade": 4,
+        "text": "STR +9%"
+       },
+       {
+        "grade": 4,
+        "text": "STR +9%"
+       }
+      ]
+     },
+     "additionalPotential": {
+      "grade": 0,
+      "entries": []
+     }
+    },
+    "tradeDesc": [],
+    "setItemInfo": {
+     "encryptedSetItemId": "75cba240d509fed56fabbc7018e6b944",
+     "setItemName": "에테르넬 세트(해적)",
+     "completeCount": 8,
+     "effects": [
+      {
+       "partsCount": 2,
+       "descriptions": [
+        "최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 3,
+       "descriptions": [
+        "올스탯  +50",
+        "공격력 / 마력  +40",
+        "방어력  +600",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 4,
+       "descriptions": [
+        "최대 HP / 최대 MP  +15%",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 5,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "몬스터 방어율 무시 +20%"
+       ]
+      },
+      {
+       "partsCount": 6,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 7,
+       "descriptions": [
+        "올스탯  +50, 최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 8,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "pos": -8,
+   "toolTip": {
+    "itemName": "에테르넬 파이렛글러브",
+    "starforce": 18,
+    "categories": [
+     "방어구",
+     "장갑"
+    ],
+    "stat": {
+     "str": 250,
+     "dex": 180,
+     "int": 0,
+     "luk": 0,
+     "all": 5,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 140,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "exOptionStat": {
+     "str": 0,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 0,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "upgradeInfo": {
+     "starForce": {
+      "current": 18
+     },
+     "exOption": {
+      "entries": []
+     },
+     "potential": {
+      "grade": 4,
+      "entries": [
+       {
+        "grade": 4,
+        "text": "크리티컬 데미지 +8%"
+       },
+       {
+        "grade": 4,
+        "text": "크리티컬 데미지 +8%"
+       },
+       {
+        "grade": 4,
+        "text": "STR +9%"
+       }
+      ]
+     },
+     "additionalPotential": {
+      "grade": 0,
+      "entries": []
+     }
+    },
+    "tradeDesc": [],
+    "setItemInfo": {
+     "encryptedSetItemId": "75cba240d509fed56fabbc7018e6b944",
+     "setItemName": "에테르넬 세트(해적)",
+     "completeCount": 8,
+     "effects": [
+      {
+       "partsCount": 2,
+       "descriptions": [
+        "최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 3,
+       "descriptions": [
+        "올스탯  +50",
+        "공격력 / 마력  +40",
+        "방어력  +600",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 4,
+       "descriptions": [
+        "최대 HP / 최대 MP  +15%",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 5,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "몬스터 방어율 무시 +20%"
+       ]
+      },
+      {
+       "partsCount": 6,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 7,
+       "descriptions": [
+        "올스탯  +50, 최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 8,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "pos": -23,
+   "toolTip": {
+    "itemName": "에테르넬 파이렛숄더",
+    "starforce": 18,
+    "categories": [
+     "어깨장식"
+    ],
+    "stat": {
+     "str": 130,
+     "dex": 120,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 70,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "exOptionStat": {
+     "str": 0,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 0,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "upgradeInfo": {
+     "starForce": {
+      "current": 18
+     },
+     "exOption": {
+      "entries": []
+     },
+     "potential": {
+      "grade": 4,
+      "entries": [
+       {
+        "grade": 4,
+        "text": "STR +12%"
+       },
+       {
+        "grade": 4,
+        "text": "올스탯 +9%"
+       },
+       {
+        "grade": 4,
+        "text": "STR +9%"
+       }
+      ]
+     },
+     "additionalPotential": {
+      "grade": 0,
+      "entries": []
+     }
+    },
+    "tradeDesc": [],
+    "setItemInfo": {
+     "encryptedSetItemId": "75cba240d509fed56fabbc7018e6b944",
+     "setItemName": "에테르넬 세트(해적)",
+     "completeCount": 8,
+     "effects": [
+      {
+       "partsCount": 2,
+       "descriptions": [
+        "최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 3,
+       "descriptions": [
+        "올스탯  +50",
+        "공격력 / 마력  +40",
+        "방어력  +600",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 4,
+       "descriptions": [
+        "최대 HP / 최대 MP  +15%",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 5,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "몬스터 방어율 무시 +20%"
+       ]
+      },
+      {
+       "partsCount": 6,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 7,
+       "descriptions": [
+        "올스탯  +50, 최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 8,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "pos": -11,
+   "toolTip": {
+    "itemName": "제네시스 클로",
+    "starforce": 22,
+    "categories": [
+     "무기",
+     "두손",
+     "너클"
+    ],
+    "stat": {
+     "str": 300,
+     "dex": 280,
+     "int": 0,
+     "luk": 0,
+     "all": 5,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 700,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "exOptionStat": {
+     "str": 0,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 0,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "upgradeInfo": {
+     "starForce": {
+      "current": 22
+     },
+     "exOption": {
+      "entries": []
+     },
+     "potential": {
+      "grade": 4,
+      "entries": [
+       {
+        "grade": 4,
+        "text": "보스 몬스터 데미지 +40%"
+       },
+       {
+        "grade": 4,
+        "text": "보스 몬스터 데미지 +30%"
+       },
+       {
+        "grade": 4,
+        "text": "공격력 +12%"
+       }
+      ]
+     },
+     "additionalPotential": {
+      "grade": 0,
+      "entries": []
+     }
+    },
+    "tradeDesc": [],
+    "setItemInfo": {
+     "encryptedSetItemId": "75cba240d509fed56fabbc7018e6b944",
+     "setItemName": "에테르넬 세트(해적)",
+     "completeCount": 8,
+     "effects": [
+      {
+       "partsCount": 2,
+       "descriptions": [
+        "최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 3,
+       "descriptions": [
+        "올스탯  +50",
+        "공격력 / 마력  +40",
+        "방어력  +600",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 4,
+       "descriptions": [
+        "최대 HP / 최대 MP  +15%",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 5,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "몬스터 방어율 무시 +20%"
+       ]
+      },
+      {
+       "partsCount": 6,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 7,
+       "descriptions": [
+        "올스탯  +50, 최대 HP / 최대 MP  +2500",
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      },
+      {
+       "partsCount": 8,
+       "descriptions": [
+        "공격력 / 마력  +40",
+        "보스 몬스터 데미지 +15%"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "pos": -9,
+   "toolTip": {
+    "itemName": "아케인셰이드 파이렛케이프",
+    "starforce": 12,
+    "categories": [
+     "방어구",
+     "망토"
+    ],
+    "stat": {
+     "str": 200,
+     "dex": 110,
+     "int": 0,
+     "luk": 0,
+     "all": 5,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 20,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "exOptionStat": {
+     "str": 0,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 0,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "upgradeInfo": {
+     "starForce": {
+      "current": 12
+     },
+     "exOption": {
+      "entries": []
+     },
+     "potential": {
+      "grade": 2,
+      "entries": [
+       {
+        "grade": 2,
+        "text": "STR +6%"
+       },
+       {
+        "grade": 2,
+        "text": "STR +3%"
+       }
+      ]
+     },
+     "additionalPotential": {
+      "grade": 1,
+      "entries": [
+       {
+        "grade": 1,
+        "text": "공격력 +10"
+       }
+      ]
+     }
+    },
+    "tradeDesc": [],
+    "setItemInfo": {
+     "encryptedSetItemId": "synthetic-arcane-pirate-set",
+     "setItemName": "아케인셰이드 세트(해적)",
+     "completeCount": 8,
+     "effects": [
+      {
+       "partsCount": 2,
+       "descriptions": [
+        "최대 HP / 최대 MP  +1000",
+        "공격력 / 마력  +30",
+        "보스 몬스터 데미지 +10%"
+       ]
+      },
+      {
+       "partsCount": 3,
+       "descriptions": [
+        "올스탯  +50",
+        "공격력 / 마력  +30"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "pos": -1600,
+   "toolTip": {
+    "itemName": "아케인심볼 : 소멸의 여로",
+    "starforce": 0,
+    "categories": [
+     "아케인심볼"
+    ],
+    "stat": {
+     "str": 2200,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 0,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "exOptionStat": {
+     "str": 0,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 0,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "upgradeInfo": {
+     "starForce": {
+      "current": 0
+     },
+     "exOption": {
+      "entries": []
+     },
+     "potential": {
+      "grade": 0,
+      "entries": []
+     },
+     "additionalPotential": {
+      "grade": 0,
+      "entries": []
+     }
+    },
+    "tradeDesc": [],
+    "setItemInfo": null
+   }
+  },
+  {
+   "pos": -1700,
+   "toolTip": {
+    "itemName": "어센틱심볼 : 세르니움",
+    "starforce": 0,
+    "categories": [
+     "어센틱심볼"
+    ],
+    "stat": {
+     "str": 2500,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 0,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "exOptionStat": {
+     "str": 0,
+     "dex": 0,
+     "int": 0,
+     "luk": 0,
+     "all": 0,
+     "mhp": 0,
+     "mmp": 0,
+     "pad": 0,
+     "mad": 0,
+     "dam": 0,
+     "bdr": 0,
+     "imdr": 0
+    },
+    "upgradeInfo": {
+     "starForce": {
+      "current": 0
+     },
+     "exOption": {
+      "entries": []
+     },
+     "potential": {
+      "grade": 0,
+      "entries": []
+     },
+     "additionalPotential": {
+      "grade": 0,
+      "entries": []
+     }
+    },
+    "tradeDesc": [],
+    "setItemInfo": null
+   }
+  }
+ ],
+ "_note": "합성 데이터: 응답 구조만 실제와 같고 수치·옵션은 임의값"
+}

@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { MapleAuctionMcpService } from './service.js';
 import { log } from './log.js';
 
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 
 const potentialGrade = z.enum(['노멀', '레어', '에픽', '유니크', '레전드리']);
 
@@ -111,6 +111,27 @@ function wrap<A>(
   };
 }
 
+const searchShape = {
+  itemName: z.string().min(1).describe('검색할 아이템 이름 (예: "에테르넬 파이렛 케이프"). 띄어쓰기는 웹 옥션 검색과 동일하게 처리됨'),
+  exactMatch: z.boolean().optional().describe('아이템 이름 정확히 일치 여부'),
+  currentWorldOnly: z.boolean().optional().describe('받은 결과 중 내 월드 매물만 남김'),
+  minPrice: z.number().nonnegative().optional().describe('최소 가격 (메소)'),
+  maxPrice: z.number().nonnegative().optional().describe('최대 가격 (메소)'),
+  minStarforce: z.number().int().min(0).max(30).optional(),
+  maxStarforce: z.number().int().min(0).max(30).optional(),
+  potentialGrade: potentialGrade.optional().describe('윗잠 등급'),
+  additionalPotentialGrade: potentialGrade.optional().describe('아랫잠 등급'),
+  ...optionFilterShape,
+  potentialKeyword: z.string().optional().describe('받은 결과 안에서 잠재/추옵 텍스트 포함 여부로 추가 필터 (서버 필터 아님)'),
+  sortBy: z
+    .enum(['price_asc', 'price_desc', 'combat_power_desc', 'starforce_desc'])
+    .optional()
+    .describe('받은 페이지 안에서의 정렬 (웹 옥션 조회 자체는 항상 가격 낮은 순, 기본 price_asc)'),
+  limit: z.number().int().min(1).max(20).optional().describe('반환 개수 (최대 20, 기본 20)'),
+  page: z.number().int().min(1).optional().describe('웹 옥션 결과 페이지 (기본 1)'),
+  forceRefresh: z.boolean().optional().describe('캐시 무시 (검색 횟수 1회 차감)'),
+};
+
 export function createMcpServer(service: MapleAuctionMcpService): McpServer {
   const server = new McpServer({ name: 'maple-auction-mcp', version: VERSION });
 
@@ -144,26 +165,7 @@ export function createMcpServer(service: MapleAuctionMcpService): McpServer {
       title: '매물 검색',
       description:
         '웹 옥션에서 판매 중인 매물을 개당 가격 낮은 순으로 검색합니다(1페이지 최대 20건). 웹 옥션 검색 1회마다 일일 검색 횟수(100회)가 1회 차감되며, 같은 조건은 5분간 캐시되어 재조회 시 차감되지 않습니다. 가격·스타포스·잠재 등급·잠재 옵션 합계·추옵·가위 조건은 웹 옥션 서버에서 필터링되고, 응답 데이터로 재검증해 조건을 충족하지 않는 매물에는 unmetConditions가 표시됩니다. 결과의 serverTotal/totalPages로 전체 매물 수를 확인하고, 더 필요하면 page를 늘려 호출하세요.',
-      inputSchema: {
-        itemName: z.string().min(1).describe('검색할 아이템 이름 (예: "에테르넬 파이렛 케이프"). 띄어쓰기는 웹 옥션 검색과 동일하게 처리됨'),
-        exactMatch: z.boolean().optional().describe('아이템 이름 정확히 일치 여부'),
-        currentWorldOnly: z.boolean().optional().describe('받은 결과 중 내 월드 매물만 남김'),
-        minPrice: z.number().nonnegative().optional().describe('최소 가격 (메소)'),
-        maxPrice: z.number().nonnegative().optional().describe('최대 가격 (메소)'),
-        minStarforce: z.number().int().min(0).max(30).optional(),
-        maxStarforce: z.number().int().min(0).max(30).optional(),
-        potentialGrade: potentialGrade.optional().describe('윗잠 등급'),
-        additionalPotentialGrade: potentialGrade.optional().describe('아랫잠 등급'),
-        ...optionFilterShape,
-        potentialKeyword: z.string().optional().describe('받은 결과 안에서 잠재/추옵 텍스트 포함 여부로 추가 필터 (서버 필터 아님)'),
-        sortBy: z
-          .enum(['price_asc', 'price_desc', 'combat_power_desc', 'starforce_desc'])
-          .optional()
-          .describe('받은 페이지 안에서의 정렬 (웹 옥션 조회 자체는 항상 가격 낮은 순, 기본 price_asc)'),
-        limit: z.number().int().min(1).max(20).optional().describe('반환 개수 (최대 20, 기본 20)'),
-        page: z.number().int().min(1).optional().describe('웹 옥션 결과 페이지 (기본 1)'),
-        forceRefresh: z.boolean().optional().describe('캐시 무시 (검색 횟수 1회 차감)'),
-      },
+      inputSchema: searchShape,
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     wrap(service, true, (args) => service.searchAuctionItems(args))
@@ -254,22 +256,18 @@ export function createMcpServer(service: MapleAuctionMcpService): McpServer {
   server.registerTool(
     'compare_spec_up',
     {
-      title: '스펙업 비교',
+      title: '스펙업 비교 (최종 데미지)',
       description:
-        '현재 장착 장비와 경매장 매물을 비교해 교체 시 예상 최종 데미지 증감률(%)과 최종뎀 1%당 메소(가성비)를 근사 계산합니다. itemId(최근 검색 결과의 매물) 또는 searchParams 중 하나가 필요합니다.',
+        '착용 장비 대비 매물 교체 시 예상 최종 데미지 변화(%)와 최종뎀 1%당 메소를 계산합니다. 착용 장비는 웹 옥션에서 직접 읽고(매물과 같은 형식, 심볼 포함), 캐릭터 최종 스탯은 Nexon Open API(키 필요)를 사용합니다. 스탯 계수는 웹 옥션이 매물마다 주는 내 캐릭터 기준 전투력 증가량으로 회귀 보정하며, 결과의 model.calibration에 적합도(R²)와 환산 계수가 표시됩니다. itemId/itemIds(최근 검색 결과) 또는 searchParams(검색 조건, 검색 횟수 1회 차감) 중 하나가 필요합니다.',
       inputSchema: {
-        characterName: z.string().optional(),
+        characterName: z.string().optional().describe('생략 시 웹 옥션 로그인 캐릭터'),
         itemId: z.string().optional().describe('최근 search_auction_items 결과의 매물 ID'),
-        searchParams: z
-          .object({
-            itemName: z.string().min(1),
-            minStarforce: z.number().optional(),
-            maxPrice: z.number().optional(),
-          })
-          .optional()
-          .describe('이 조건으로 검색한 매물들을 일괄 비교'),
-        targetSlot: z.string().optional().describe('교체 부위 (예: "무기", "장갑")'),
-        sortBy: z.enum(['damage_desc', 'efficiency_asc']).optional(),
+        itemIds: z.array(z.string()).max(50).optional().describe('여러 매물 ID'),
+        searchParams: z.object(searchShape).optional().describe('이 조건으로 검색한 매물들을 일괄 비교 (search_auction_items와 같은 파라미터)'),
+        targetSlot: z.string().optional().describe('교체 부위 (예: "망토", "반지"). 생략 시 매물 분류로 판단'),
+        bossDefensePct: z.number().min(0).max(1000).optional().describe('보스 방어율 % (기본 380, 하드 유피테르·익스트림 보스급)'),
+        calibrate: z.boolean().optional().describe('웹 옥션 전투력으로 계수 보정 (기본 true)'),
+        sortBy: z.enum(['damage_desc', 'efficiency_asc']).optional().describe('기본 efficiency_asc (1%당 메소 적은 순)'),
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },

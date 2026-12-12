@@ -12,6 +12,7 @@ import {
   AuctionQuotaInfo,
   formatMeso,
   ItemPotentialInfo,
+  ItemSetInfo,
   ItemStatOptions,
   MarketPriceParams,
   MarketPriceRecord,
@@ -75,6 +76,11 @@ export interface RawMarketItem {
     reqJob?: string;
     reqLevel?: number;
     tradeDesc?: string[];
+    setItemInfo?: {
+      encryptedSetItemId?: string;
+      setItemName?: string;
+      effects?: Array<{ partsCount?: number; descriptions?: string[] }>;
+    } | null;
     stat?: RawStat;
     exOptionStat?: RawStat;
     upgradeInfo?: {
@@ -195,9 +201,23 @@ export function normalizeMarketItem(raw: RawMarketItem, now = Date.now()): Aucti
     reqJob: tip.reqJob,
     reqLevel: tip.reqLevel,
     iconUrl: raw.itemIcon?.fallBackUrl,
+    setInfo: toSetInfo(tip.setItemInfo),
     bonusStats: tip.exOptionStat ? toStatOptions(tip.exOptionStat) : undefined,
     cuttableRemaining: parseCuttable(tip.tradeDesc),
     auctionPageUrl: AUCTION_BUY_URL,
+  };
+}
+
+function toSetInfo(raw: NonNullable<RawMarketItem['toolTip']>['setItemInfo']): ItemSetInfo | undefined {
+  if (!raw?.encryptedSetItemId) return undefined;
+  return {
+    setId: raw.encryptedSetItemId,
+    setName: raw.setItemName ?? '',
+    effects: (raw.effects ?? []).map((e) => ({
+      partsCount: toNumber(e.partsCount),
+      // "올스탯  +50, 최대 HP / 최대 MP  +2500" 처럼 한 줄에 여러 효과가 있을 수 있음
+      lines: (e.descriptions ?? []).flatMap((d) => d.split(/,\s*/)).map(cleanText).filter(Boolean),
+    })),
   };
 }
 
@@ -208,6 +228,33 @@ function parseCuttable(descs: string[] | undefined): number | undefined {
     if (m) return Number(m[1]);
   }
   return undefined;
+}
+
+/** 웹 옥션 inventory/equipped 응답 → 착용 장비 (매물과 같은 toolTip 구조) */
+export interface RawEquippedItem {
+  pos: number;
+  toolTip?: RawMarketItem['toolTip'] & { itemName?: string };
+}
+
+export function normalizeEquippedItems(raw: { items?: RawEquippedItem[] } | null | undefined): AuctionItem[] {
+  if (!raw || !Array.isArray(raw.items)) {
+    throw new Error('웹 옥션 착용 장비 응답 형식이 예상과 다릅니다 (items 배열 없음).');
+  }
+  return raw.items
+    .filter((e) => e.toolTip)
+    .map((e) => {
+      const tip = e.toolTip!;
+      const item = normalizeMarketItem({
+        _id: `equipped:${e.pos}`,
+        tradeSn: '',
+        subIdx: 0,
+        itemName: tip.itemName ?? '',
+        price: 0,
+        starforce: tip.starforce,
+        toolTip: tip,
+      });
+      return { ...item, priceFormatted: '장착 중', remainingTime: undefined };
+    });
 }
 
 export function normalizeSoldItem(raw: RawMarketItem): MarketPriceRecord {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Maple Auction MCP Bridge (메이플 옥션 MCP 브릿지)",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "description": "메이플스토리 공식 웹 옥션(auction.maplestory.nexon.com)과 로컬 AI MCP 서버를 안전하게 연결하는 읽기/찜 전용 브릿지 확장 프로그램",
   "permissions": [
     "tabs",

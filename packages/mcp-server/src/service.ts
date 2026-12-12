@@ -18,12 +18,27 @@ import {
 import { AuctionSearchCache } from './cache.js';
 import { LocalBridgeServer } from './bridge-server.js';
 import { NexonOpenApiClient } from './nexon-api.js';
-import { SpecUpSimulator } from './spec-simulator.js';
+import {
+  buildSetContext,
+  calibrate,
+  CalibrationSample,
+  CharacterBase,
+  delta,
+  equivalents,
+  evaluate,
+  formatEfficiency,
+  priorTheta,
+  PriorInfo,
+  StatKey,
+  subStatOf,
+  THETA_LABELS,
+} from './spec-model.js';
 import {
   AUCTION_BUY_URL,
   buildActiveSearchBody,
   buildSoldSearchBody,
   MarketSearchBody,
+  normalizeEquippedItems,
   normalizeMarketItem,
   normalizeQuota,
   normalizeSearchResponse,
@@ -385,64 +400,203 @@ export class MapleAuctionMcpService {
   }
 
   /**
-   * 8. 내 캐릭터 장착 장비 vs 경매장 매물 스펙업(최종 데미지 증감률 및 가성비) 비교
+   * 8. 착용 장비 대비 매물 교체 시 최종 데미지 변화 (공식 기반 + 웹 옥션 전투력으로 보정)
    */
   public async compareSpecUp(params: {
     characterName?: string;
     itemId?: string;
+    itemIds?: string[];
     searchParams?: SearchAuctionParams;
     targetSlot?: string;
+    bossDefensePct?: number;
     sortBy?: 'damage_desc' | 'efficiency_asc';
+    calibrate?: boolean;
   }) {
-    const character = await this.getMyCharacterEquipment(params.characterName, false);
+    const summary = await this.getMyCharacterEquipment(params.characterName, false);
+    const mainKey = summary.mainStatName.toLowerCase() as StatKey;
+    const isMagic = summary.attackTypeName === '마력';
+    const ch: CharacterBase = {
+      name: summary.characterName,
+      job: summary.characterClass,
+      level: summary.characterLevel,
+      mainKey,
+      subKey: subStatOf(mainKey),
+      isMagic,
+      mainStat: summary.currentStats.mainStat,
+      subStat: summary.currentStats.subStat,
+      attack: isMagic ? summary.currentStats.magicPower : summary.currentStats.attackPower,
+      damagePct: summary.currentStats.damagePct,
+      bossDamagePct: summary.currentStats.bossDamagePct,
+      criticalDamagePct: summary.currentStats.criticalDamagePct,
+      ignoreDefensePct: summary.currentStats.ignoreDefensePct,
+      combatPower: summary.combatPower,
+    };
 
+    // 착용 장비: 웹 옥션(매물과 같은 형식, 심볼 포함) 우선, 실패 시 Nexon API
+    let equipped: AuctionItem[];
+    let equippedSource: PriorInfo['source'] = 'web_auction_equipped';
+    let equippedNote: string | undefined;
+    try {
+      const resp = await this.bridge.sendAction<Record<string, never>, { raw?: unknown }>('GET_EQUIPPED', {});
+      const data = unwrap(resp, '착용 장비 조회 실패');
+      equipped = normalizeEquippedItems(data.raw as never);
+    } catch (err) {
+      equipped = Object.values(summary.equippedItems);
+      equippedSource = 'nexon_api_equipment';
+      equippedNote = `웹 옥션 착용 장비 조회 실패로 Nexon API 장비 사용: ${err instanceof Error ? err.message : String(err)}`;
+    }
+
+    // 후보 매물
     let candidates: AuctionItem[] = [];
-    if (params.itemId) {
-      const found = this.cache.getItemById(params.itemId);
-      if (found) {
-        candidates = [found];
-      }
+    const ids = [...(params.itemIds ?? []), ...(params.itemId ? [params.itemId] : [])];
+    for (const id of ids) {
+      const found = this.cache.getItemById(id);
+      if (found) candidates.push(found);
     }
     if (candidates.length === 0 && params.searchParams) {
-      const searchRes = await this.searchAuctionItems(params.searchParams);
-      candidates = searchRes.items;
+      candidates = (await this.searchAuctionItems(params.searchParams)).items;
     }
     if (candidates.length === 0) {
       throw new Error(
-        params.itemId
-          ? `매물(${params.itemId})이 최근 검색 결과 캐시에 없습니다. search_auction_items로 먼저 검색하거나 searchParams를 함께 지정하세요.`
-          : '비교할 매물이 없습니다. itemId(최근 검색 결과의 매물) 또는 searchParams를 지정하세요.'
+        ids.length
+          ? `매물(${ids.join(', ')})이 최근 검색 결과 캐시에 없습니다. search_auction_items로 먼저 검색하거나 searchParams를 지정하세요.`
+          : '비교할 매물이 없습니다. itemId/itemIds(최근 검색 결과의 매물) 또는 searchParams를 지정하세요.'
       );
     }
 
-    const comparisons = candidates.map((candidate) =>
-      SpecUpSimulator.compareCandidate(character, candidate, params.targetSlot)
-    );
+    const bossDefensePct = params.bossDefensePct ?? 380;
+    const prior = priorTheta(ch, equipped, equippedSource);
+    const sets = equippedSource === 'web_auction_equipped' ? buildSetContext(equipped) : null;
 
-    const sortMode = params.sortBy ?? 'damage_desc';
-    comparisons.sort((a, b) => {
-      if (sortMode === 'efficiency_asc') {
-        const effA = a.mesoPerOnePctFinalDamage ?? Number.MAX_SAFE_INTEGER;
-        const effB = b.mesoPerOnePctFinalDamage ?? Number.MAX_SAFE_INTEGER;
-        return effA - effB;
+    // 각 후보의 교체 대상 결정 (같은 부위가 여러 개면 교체 이득이 가장 큰 = 가장 약한 장비)
+    const slotOf = (it: AuctionItem) => params.targetSlot?.trim() || it.itemPart || '';
+    const pairs = candidates.map((cand) => {
+      const slot = slotOf(cand);
+      const sameSlot = equipped.filter((e) => e.itemPart === slot || (e.itemPart ?? '').startsWith(slot));
+      let current: AuctionItem | null = sameSlot[0] ?? null;
+      if (sameSlot.length > 1) {
+        let best = -Infinity;
+        for (const e of sameSlot) {
+          const g = evaluate(delta(cand, e, ch, sets), ch, prior.theta, bossDefensePct).finalDamageChangePct;
+          if (g > best) {
+            best = g;
+            current = e;
+          }
+        }
       }
-      return b.estimatedFinalDamageChangePct - a.estimatedFinalDamageChangePct;
+      return { cand, slot, current, multiSlot: sameSlot.length > 1, d: delta(cand, current, ch, sets) };
     });
+
+    // 보정: 같은 부위가 하나뿐이고 웹 옥션 전투력 증가량이 있는 매물만
+    const samples: CalibrationSample[] = pairs
+      .filter((p) => !p.multiSlot && typeof p.cand.combatPowerDelta === 'number' && ch.combatPower > 0)
+      .map((p) => ({ d: p.d, y: (p.cand.combatPowerDelta as number) / ch.combatPower }));
+    const calibration =
+      params.calibrate === false
+        ? { ...calibrate([], ch, prior.theta), reason: 'calibrate=false' }
+        : calibrate(samples, ch, prior.theta);
+    const theta = calibration.theta;
+
+    const comparisons = pairs.map(({ cand, slot, current, multiSlot, d }) => {
+      const ev = evaluate(d, ch, theta, bossDefensePct);
+      const eff = formatEfficiency(cand.price, ev.finalDamageChangePct);
+      const siteCp =
+        typeof cand.combatPowerDelta === 'number' && ch.combatPower > 0
+          ? Math.round((cand.combatPowerDelta / ch.combatPower) * 100000) / 1000
+          : null;
+      return {
+        itemId: cand.itemId,
+        itemName: cand.itemName,
+        starforce: cand.starforce,
+        price: cand.price,
+        priceFormatted: cand.priceFormatted,
+        isMyWorld: cand.isMyWorld,
+        remainingTime: cand.remainingTime,
+        potential: cand.potential,
+        additionalPotential: cand.additionalPotential,
+        bonusStatSummary: cand.bonusStatSummary,
+        replacedSlot: slot,
+        replacedItem: current ? `${current.itemName} (${current.starforce}성)` : null,
+        replacedChoice: multiSlot ? '같은 부위가 여러 개라 교체 이득이 가장 큰 장비를 선택' : undefined,
+        setEffectChange: d.setSummary?.length ? d.setSummary : undefined,
+        diff: {
+          [`${ch.mainKey.toUpperCase()}(깡)`]: d.dS,
+          [`${ch.mainKey.toUpperCase()}%`]: d.dp,
+          [`${ch.subKey.toUpperCase()}(깡)`]: d.dD,
+          [`${ch.subKey.toUpperCase()}%`]: d.dd,
+          [isMagic ? '마력' : '공격력']: d.dB,
+          [isMagic ? '마력%' : '공격력%']: d.dq,
+          '데미지%': d.dDmg,
+          '보공%': d.dBoss,
+          '크뎀%': d.dCrit,
+        },
+        estimatedFinalDamageChangePct: ev.finalDamageChangePct,
+        mesoPerOnePctFinalDamage: eff.value,
+        mesoPerOnePctFormatted: eff.text,
+        combatPowerChangePct: { site: siteCp, model: ev.predictedCombatPowerChangePct },
+        unmetConditions: cand.unmetConditions,
+      };
+    });
+
+    const sortMode = params.sortBy ?? 'efficiency_asc';
+    comparisons.sort((a, b) =>
+      sortMode === 'damage_desc'
+        ? b.estimatedFinalDamageChangePct - a.estimatedFinalDamageChangePct
+        : (a.mesoPerOnePctFinalDamage ?? Number.MAX_SAFE_INTEGER) - (b.mesoPerOnePctFinalDamage ?? Number.MAX_SAFE_INTEGER)
+    );
 
     return {
       character: {
-        name: character.characterName,
-        world: character.worldName,
-        job: character.characterClass,
-        level: character.characterLevel,
-        combatPower: character.combatPower,
-        mainStatName: character.mainStatName,
-        attackTypeName: character.attackTypeName,
+        name: ch.name,
+        job: ch.job,
+        level: ch.level,
+        combatPower: ch.combatPower,
+        mainStat: `${ch.mainKey.toUpperCase()} ${ch.mainStat}`,
+        subStat: `${ch.subKey.toUpperCase()} ${ch.subStat}`,
+        attack: ch.attack,
+        damagePct: ch.damagePct,
+        bossDamagePct: ch.bossDamagePct,
+        criticalDamagePct: ch.criticalDamagePct,
+        ignoreDefensePct: ch.ignoreDefensePct,
+      },
+      model: {
+        formula:
+          '최종뎀 = (4·주스탯+부스탯)비 × 공격력비 × (100+데미지%+보공%)비 × (135+크뎀%)비 × 방무비 − 1, 주스탯 = A×(1+P)+N, 공격력 = B×(1+Q)',
+        bossDefensePct,
+        equippedSource,
+        equippedNote,
+        priorNotes: prior.notes,
+        calibration: {
+          used: calibration.used,
+          reason: calibration.reason,
+          samples: calibration.samples,
+          excludedSamples: calibration.excludedSamples,
+          combatPowerFit: {
+            r2Prior: calibration.r2Prior,
+            r2Fitted: calibration.r2Fitted,
+            rmsePctPointPrior: calibration.rmsePctPointPrior,
+            rmsePctPointFitted: calibration.rmsePctPointFitted,
+          },
+          theta: Object.fromEntries(THETA_LABELS.map((l, i) => [l, Math.round(theta[i] * 1000) / 1000])),
+          priorTheta: Object.fromEntries(THETA_LABELS.map((l, i) => [l, Math.round(prior.theta[i] * 1000) / 1000])),
+        },
+        equivalents: {
+          fitted: equivalents(theta, ch),
+          prior: equivalents(prior.theta, ch),
+        },
+        limitations: [
+          '전투력 보정은 스탯·공격력만 바뀌는 매물로만 하며, 데미지·보공·크뎀·방무 가치는 공식값(보정 없음)',
+          '크리티컬 확률 100% 가정, 최종뎀·무기상수 등 불변 요소는 비교에서 상쇄',
+          '부스탯 매핑 STR↔DEX, INT→LUK, LUK→DEX (듀얼블레이드·섀도어·카데나·제논·데몬어벤져는 부정확)',
+          sets
+            ? '세트 효과는 웹 옥션 착용 장비 기준으로 계산 (럭키 아이템 추가 집계는 미반영)'
+            : '세트 효과 미반영 (웹 옥션 착용 장비 조회 실패)',
+        ],
       },
       comparedCount: comparisons.length,
       comparisons,
       purchaseGuide:
-        '가장 스펙업 효율이 좋은 매물의 itemId를 manage_wishlist(action="add")로 찜한 뒤 https://auction.maplestory.nexon.com/buy 의 [찜목록]에서 안전하게 구매하세요.',
+        '효율이 좋은 매물의 itemId를 manage_wishlist(action="add")로 찜한 뒤 웹 옥션 [찜목록]에서 직접 구매하세요.',
     };
   }
 }
