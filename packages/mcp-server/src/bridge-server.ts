@@ -1,5 +1,6 @@
 import * as http from 'node:http';
 import * as crypto from 'node:crypto';
+import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   AllowedBridgeAction,
@@ -15,13 +16,21 @@ interface PendingRequest {
   resolve: (resp: BridgeResponse<any>) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
-  action: AllowedBridgeAction;
 }
 
 export type DataSource = 'live' | 'demo';
 
+/**
+ * owner       : 이 프로세스가 브릿지 포트를 열고 확장과 직접 통신
+ * peer        : 다른 MCP 서버 프로세스가 포트를 가지고 있어, 그 프로세스를 거쳐 확장과 통신
+ * unavailable : 포트를 다른 프로그램이 사용 중 (주기적으로 재시도)
+ * starting    : 시작/재연결 중
+ */
+export type BridgeMode = 'owner' | 'peer' | 'unavailable' | 'starting';
+
 export interface BridgeHealth {
   port: number;
+  mode: BridgeMode;
   listening: boolean;
   listenError: string | null;
   extensionConnected: boolean;
@@ -30,33 +39,56 @@ export interface BridgeHealth {
   lastStatus: AuctionStatus | null;
   demoMode: boolean;
   pendingRequests: number;
+  peerCount: number;
 }
 
+interface StatusMessage {
+  type: 'STATUS';
+  extensionConnected: boolean;
+  extensionOrigin: string | null;
+  lastStatus: AuctionStatus | null;
+  lastHeartbeatAt: number;
+}
+
+const RETRY_MS = 3000;
+
 /**
- * MCP 서버 ↔ 크롬 확장 프로그램 브릿지.
+ * MCP 서버 ↔ 크롬(웨일 등 Chromium) 확장 브릿지.
  *
- * - 채널은 WebSocket(ws://127.0.0.1:<port>/ws) 하나만 사용한다. (요청 중복 실행 방지)
- * - chrome-extension:// Origin 에서 온 연결만 허용한다. 일반 웹페이지가 localhost 로 붙어
- *   가짜 응답을 주입하거나 요청을 가로채는 것을 막는다.
- * - 활성 연결은 1개. 새 연결이 오면 이전 연결을 닫는다.
+ * - 확장 채널: ws://127.0.0.1:<port>/ws, chrome-extension:// Origin만 허용.
+ * - 같은 PC에서 MCP 서버가 여러 개 실행돼도 동작한다. (Claude 앱은 대화/세션별로 서버를 여러 개 띄울 수 있음)
+ *   먼저 포트를 잡은 프로세스가 owner, 나머지는 /peer 로 owner에 붙어 요청을 중계한다.
+ *   /peer 는 Origin 헤더가 없는 로컬 연결만 허용 (브라우저 페이지는 항상 Origin을 보내므로 접근 불가).
+ *   owner가 종료되면 peer 중 하나가 포트를 이어받는다.
  * - 확장 미연결 시 기본은 에러. MAPLE_AUCTION_DEMO_MODE=true 일 때만 데모 응답.
  */
 export class LocalBridgeServer {
+  private mode: BridgeMode = 'starting';
+  private stopped = false;
+  private retryTimer: NodeJS.Timeout | null = null;
+  private listenError: string | null = null;
+
+  // owner 상태
   private httpServer: http.Server | null = null;
-  private wss: WebSocketServer | null = null;
+  private extWss: WebSocketServer | null = null;
+  private peerWss: WebSocketServer | null = null;
   private client: WebSocket | null = null;
   private clientOrigin: string | null = null;
   private clientAlive = false;
   private keepaliveTimer: NodeJS.Timeout | null = null;
   private pending = new Map<string, PendingRequest>();
+  private peers = new Set<WebSocket>();
   private lastStatus: AuctionStatus | null = null;
   private lastHeartbeatAt = 0;
   private lastRequestTimestamp = 0;
-  private listenError: string | null = null;
-  private listening = false;
-  private readonly demo = new DemoBridge();
 
-  /** 넥슨 웹 옥션 과호출 방지용 최소 간격 (검색/시세) */
+  // peer 상태
+  private ownerSocket: WebSocket | null = null;
+  private peerPending = new Map<string, PendingRequest>();
+  private remote: StatusMessage | null = null;
+
+  private readonly demo = new DemoBridge();
+  /** 넥슨 웹 옥션 과호출 방지용 최소 간격 (검색/시세) — owner에서 모든 peer 요청까지 합쳐 적용 */
   private readonly minIntervalMs = 1200;
 
   constructor(
@@ -65,151 +97,135 @@ export class LocalBridgeServer {
     private readonly allowedExtensionId = process.env.MAPLE_AUCTION_EXTENSION_ID?.trim() || null
   ) {}
 
+  // -------------------------------------------------------------------------
+  // 시작 / 종료 / 재시도
+  // -------------------------------------------------------------------------
+
   public async start(): Promise<void> {
-    if (this.httpServer) return;
+    this.stopped = false;
+    await this.establish();
+  }
 
+  public async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.rejectAll(this.pending, new Error('MCP 서버가 종료되었습니다.'));
+    this.rejectAll(this.peerPending, new Error('MCP 서버가 종료되었습니다.'));
+    this.ownerSocket?.terminate();
+    this.ownerSocket = null;
+    await this.closeOwner();
+    this.mode = 'starting';
+  }
+
+  private async establish(): Promise<void> {
+    if (this.stopped) return;
+    if (await this.tryBecomeOwner()) return;
+    if (await this.tryConnectAsPeer()) return;
+    this.mode = 'unavailable';
+    this.listenError = `브릿지 포트 127.0.0.1:${this.port}를 다른 프로그램이 사용 중입니다. 이전 Python 서버 등 다른 프로그램을 종료하세요 (포트가 비면 자동으로 다시 연결합니다). 포트를 바꾸려면 MAPLE_AUCTION_BRIDGE_PORT 환경변수와 확장 프로그램의 BRIDGE_PORT를 함께 변경해야 합니다.`;
+    this.scheduleRetry();
+  }
+
+  private scheduleRetry(): void {
+    if (this.stopped || this.retryTimer) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.establish();
+    }, RETRY_MS);
+    this.retryTimer.unref();
+  }
+
+  // -------------------------------------------------------------------------
+  // owner 모드
+  // -------------------------------------------------------------------------
+
+  private async tryBecomeOwner(): Promise<boolean> {
     const server = http.createServer((req, res) => this.handleHttp(req, res));
-    const wss = new WebSocketServer({
-      server,
-      path: '/ws',
-      verifyClient: (info, cb) => {
-        if (this.isAllowedOrigin(info.origin)) {
-          cb(true);
-        } else {
-          log(`브릿지 연결 거부: 허용되지 않은 Origin "${info.origin}"`);
-          cb(false, 403, 'Forbidden origin');
-        }
-      },
-    });
-    wss.on('connection', (ws, req) => this.onConnection(ws, req.headers.origin ?? null));
-    wss.on('error', () => {
-      // listen 에러는 http 서버 쪽에서 처리
-    });
+    const extWss = new WebSocketServer({ noServer: true });
+    const peerWss = new WebSocketServer({ noServer: true });
 
-    this.httpServer = server;
-    this.wss = wss;
+    server.on('upgrade', (req, socket, head) => this.handleUpgrade(req, socket, head, extWss, peerWss));
+    extWss.on('connection', (ws, req) => this.onExtensionConnection(ws, req.headers.origin ?? null));
+    peerWss.on('connection', (ws) => this.onPeerConnection(ws));
 
-    await new Promise<void>((resolve) => {
+    const ok = await new Promise<boolean>((resolve) => {
       const onError = (err: NodeJS.ErrnoException) => {
-        this.listening = false;
-        this.listenError =
-          err.code === 'EADDRINUSE'
-            ? `브릿지 포트 127.0.0.1:${this.port}가 이미 사용 중입니다. 다른 maple-auction MCP 서버(이전 Python 버전 포함)가 실행 중인지 확인하고 종료하세요. 포트를 바꾸려면 MAPLE_AUCTION_BRIDGE_PORT 환경변수와 확장 프로그램의 BRIDGE_PORT를 함께 변경해야 합니다.`
-            : `브릿지 서버 시작 실패: ${err.message}`;
-        log(this.listenError);
-        resolve();
+        if (err.code !== 'EADDRINUSE') log(`브릿지 서버 시작 실패: ${err.message}`);
+        resolve(false);
       };
       server.once('error', onError);
       server.listen(this.port, '127.0.0.1', () => {
         server.off('error', onError);
-        this.listening = true;
-        log(`브릿지 대기 중: ws://127.0.0.1:${this.port}/ws (demoMode=${this.demoMode})`);
-        resolve();
+        resolve(true);
       });
     });
 
+    if (!ok) {
+      extWss.close();
+      peerWss.close();
+      return false;
+    }
+
+    server.on('error', (err) => log(`브릿지 서버 오류: ${err.message}`));
+    this.httpServer = server;
+    this.extWss = extWss;
+    this.peerWss = peerWss;
+    this.mode = 'owner';
+    this.listenError = null;
     this.keepaliveTimer = setInterval(() => this.keepalive(), 20000);
     this.keepaliveTimer.unref();
+    log(`브릿지 대기 중 (owner): ws://127.0.0.1:${this.port}/ws (demoMode=${this.demoMode})`);
+    return true;
   }
 
-  public async stop(): Promise<void> {
+  private async closeOwner(): Promise<void> {
     if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
-    this.rejectAllPending(new Error('MCP 서버가 종료되었습니다.'));
+    this.keepaliveTimer = null;
     this.client?.terminate();
     this.client = null;
-    await new Promise<void>((resolve) => (this.wss ? this.wss.close(() => resolve()) : resolve()));
-    await new Promise<void>((resolve) =>
-      this.httpServer && this.listening ? this.httpServer.close(() => resolve()) : resolve()
-    );
+    for (const p of this.peers) p.terminate();
+    this.peers.clear();
+    await new Promise<void>((r) => (this.extWss ? this.extWss.close(() => r()) : r()));
+    await new Promise<void>((r) => (this.peerWss ? this.peerWss.close(() => r()) : r()));
+    await new Promise<void>((r) => (this.httpServer ? this.httpServer.close(() => r()) : r()));
     this.httpServer = null;
-    this.wss = null;
-    this.listening = false;
+    this.extWss = null;
+    this.peerWss = null;
   }
 
-  public isExtensionConnected(): boolean {
-    return this.client !== null && this.client.readyState === WebSocket.OPEN;
-  }
-
-  public isDemoMode(): boolean {
-    return this.demoMode;
-  }
-
-  /** 다음 sendAction 호출이 어디서 응답을 받게 되는지 */
-  public currentDataSource(): DataSource | null {
-    if (this.isExtensionConnected()) return 'live';
-    if (this.demoMode) return 'demo';
-    return null;
-  }
-
-  public getLastStatus(): AuctionStatus | null {
-    return this.lastStatus;
-  }
-
-  public getHealth(): BridgeHealth {
-    return {
-      port: this.port,
-      listening: this.listening,
-      listenError: this.listenError,
-      extensionConnected: this.isExtensionConnected(),
-      extensionOrigin: this.clientOrigin,
-      lastHeartbeatAgeSec: this.lastHeartbeatAt
-        ? Math.round((Date.now() - this.lastHeartbeatAt) / 1000)
-        : null,
-      lastStatus: this.lastStatus,
-      demoMode: this.demoMode,
-      pendingRequests: this.pending.size,
+  private handleUpgrade(
+    req: http.IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    extWss: WebSocketServer,
+    peerWss: WebSocketServer
+  ): void {
+    const path = (req.url ?? '').split('?')[0];
+    const origin = req.headers.origin;
+    const reject = (code: number, msg: string) => {
+      socket.write(`HTTP/1.1 ${code} ${msg}\r\nConnection: close\r\n\r\n`);
+      socket.destroy();
     };
-  }
 
-  /**
-   * 크롬 확장 브릿지로 명령 전송 (화이트리스트 검증 필수)
-   */
-  public async sendAction<TPayload, TResult>(
-    action: AllowedBridgeAction,
-    payload: TPayload,
-    timeoutMs = 15000
-  ): Promise<BridgeResponse<TResult>> {
-    assertAllowedBridgeAction(action);
-
-    if (!this.isExtensionConnected()) {
-      if (this.demoMode) {
-        return this.demo.handle<TResult>(action, payload);
+    if (path === '/ws') {
+      if (!this.isAllowedOrigin(origin)) {
+        log(`확장 연결 거부: 허용되지 않은 Origin "${origin}"`);
+        return reject(403, 'Forbidden');
       }
-      throw new Error(this.unavailableMessage());
+      extWss.handleUpgrade(req, socket, head, (ws) => extWss.emit('connection', ws, req));
+      return;
     }
 
-    if (action === 'SEARCH_ITEMS' || action === 'GET_MARKET_PRICE') {
-      await this.enforceRateLimit();
+    if (path === '/peer') {
+      const addr = req.socket.remoteAddress ?? '';
+      const loopback = addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+      if (origin || !loopback) return reject(403, 'Forbidden');
+      peerWss.handleUpgrade(req, socket, head, (ws) => peerWss.emit('connection', ws, req));
+      return;
     }
 
-    const requestId = crypto.randomUUID();
-    const request: BridgeRequest<TPayload> = { requestId, action, payload, timestamp: Date.now() };
-    const client = this.client!;
-
-    return new Promise<BridgeResponse<TResult>>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(requestId);
-        reject(
-          new Error(
-            `크롬 확장 응답 시간 초과 (${timeoutMs}ms, action=${action}). 옥션 탭(https://auction.maplestory.nexon.com/buy)이 열려 있고 로그인되어 있는지, 확장 설치 후 페이지를 새로고침(F5)했는지 확인하세요.`
-          )
-        );
-      }, timeoutMs);
-
-      this.pending.set(requestId, { resolve, reject, timer, action });
-      client.send(JSON.stringify(request), (err) => {
-        if (err) {
-          clearTimeout(timer);
-          this.pending.delete(requestId);
-          reject(new Error(`확장 프로그램으로 요청 전송 실패: ${err.message}`));
-        }
-      });
-    });
-  }
-
-  private unavailableMessage(): string {
-    if (this.listenError) return this.listenError;
-    return '크롬 확장 프로그램이 MCP 브릿지에 연결되어 있지 않습니다. (1) 크롬에 "Maple Auction MCP Bridge" 확장이 로드되어 있는지, (2) https://auction.maplestory.nexon.com/buy 탭이 열려 있고 로그인되어 있는지 확인하세요. 확장은 최대 30초 안에 자동으로 재연결합니다.';
+    reject(404, 'Not Found');
   }
 
   private isAllowedOrigin(origin: string | undefined): boolean {
@@ -218,18 +234,19 @@ export class LocalBridgeServer {
     return origin === `chrome-extension://${this.allowedExtensionId}`;
   }
 
-  private onConnection(ws: WebSocket, origin: string | null): void {
+  private onExtensionConnection(ws: WebSocket, origin: string | null): void {
     if (this.client && this.client !== ws) {
       log('새 확장 연결이 들어와 이전 연결을 교체합니다.');
       const old = this.client;
       this.client = null;
       old.close(4000, 'replaced');
-      this.rejectAllPending(new Error('확장 연결이 교체되어 요청이 취소되었습니다. 다시 시도하세요.'));
+      this.rejectAll(this.pending, new Error('확장 연결이 교체되어 요청이 취소되었습니다. 다시 시도하세요.'));
     }
     this.client = ws;
     this.clientOrigin = origin;
     this.clientAlive = true;
     log(`확장 프로그램 연결됨 (${origin})`);
+    this.broadcastStatus();
 
     ws.on('pong', () => {
       this.clientAlive = true;
@@ -250,10 +267,11 @@ export class LocalBridgeServer {
       if (msg?.type === 'HEARTBEAT') {
         if (msg.status) this.lastStatus = msg.status as AuctionStatus;
         this.lastHeartbeatAt = Date.now();
+        this.broadcastStatus();
         return;
       }
       if (typeof msg?.requestId === 'string') {
-        this.resolvePending(msg as BridgeResponse<any>);
+        this.resolveFrom(this.pending, msg.requestId, msg as BridgeResponse<any>);
       }
     });
 
@@ -262,10 +280,94 @@ export class LocalBridgeServer {
         this.client = null;
         this.clientOrigin = null;
         log('확장 프로그램 연결 종료');
-        this.rejectAllPending(new Error('처리 중 확장 프로그램 연결이 끊어졌습니다. 다시 시도하세요.'));
+        this.rejectAll(this.pending, new Error('처리 중 확장 프로그램 연결이 끊어졌습니다. 다시 시도하세요.'));
+        this.broadcastStatus();
       }
     });
     ws.on('error', (err) => log(`확장 WebSocket 오류: ${err.message}`));
+  }
+
+  private onPeerConnection(ws: WebSocket): void {
+    this.peers.add(ws);
+    log(`다른 MCP 서버 프로세스가 브릿지에 연결됨 (peer ${this.peers.size}개)`);
+    ws.send(JSON.stringify(this.statusMessage()));
+
+    ws.on('message', async (raw) => {
+      let msg: any;
+      try {
+        msg = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
+      if (msg?.type !== 'PEER_REQUEST' || typeof msg.id !== 'string') return;
+      try {
+        const response = await this.sendAsOwner(msg.action, msg.payload, Number(msg.timeoutMs) || 15000);
+        ws.send(JSON.stringify({ type: 'PEER_RESPONSE', id: msg.id, response }));
+      } catch (err) {
+        ws.send(
+          JSON.stringify({ type: 'PEER_RESPONSE', id: msg.id, error: err instanceof Error ? err.message : String(err) })
+        );
+      }
+    });
+    ws.on('close', () => this.peers.delete(ws));
+    ws.on('error', () => this.peers.delete(ws));
+  }
+
+  private statusMessage(): StatusMessage {
+    return {
+      type: 'STATUS',
+      extensionConnected: this.ownerExtensionConnected(),
+      extensionOrigin: this.clientOrigin,
+      lastStatus: this.lastStatus,
+      lastHeartbeatAt: this.lastHeartbeatAt,
+    };
+  }
+
+  private broadcastStatus(): void {
+    if (this.peers.size === 0) return;
+    const text = JSON.stringify(this.statusMessage());
+    for (const p of this.peers) if (p.readyState === WebSocket.OPEN) p.send(text);
+  }
+
+  private ownerExtensionConnected(): boolean {
+    return this.client !== null && this.client.readyState === WebSocket.OPEN;
+  }
+
+  private async sendAsOwner<TResult>(
+    action: AllowedBridgeAction,
+    payload: unknown,
+    timeoutMs: number
+  ): Promise<BridgeResponse<TResult>> {
+    assertAllowedBridgeAction(action);
+    if (!this.ownerExtensionConnected()) {
+      if (this.demoMode) return this.demo.handle<TResult>(action, payload);
+      throw new Error(this.unavailableMessage());
+    }
+    if (action === 'SEARCH_ITEMS' || action === 'GET_MARKET_PRICE') {
+      await this.enforceRateLimit();
+    }
+    const requestId = crypto.randomUUID();
+    const request: BridgeRequest<unknown> = { requestId, action, payload, timestamp: Date.now() };
+    const client = this.client!;
+
+    return new Promise<BridgeResponse<TResult>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(requestId);
+        reject(
+          new Error(
+            `확장 응답 시간 초과 (${timeoutMs}ms, action=${action}). 옥션 탭(https://auction.maplestory.nexon.com/buy)이 열려 있고 로그인되어 있는지, 확장 설치 후 페이지를 새로고침(F5)했는지 확인하세요.`
+          )
+        );
+      }, timeoutMs);
+      this.pending.set(requestId, { resolve, reject, timer });
+      client.send(JSON.stringify(request), (err) => {
+        if (err) {
+          clearTimeout(timer);
+          this.pending.delete(requestId);
+          reject(new Error(`확장 프로그램으로 요청 전송 실패: ${err.message}`));
+        }
+      });
+    });
   }
 
   private keepalive(): void {
@@ -284,47 +386,207 @@ export class LocalBridgeServer {
     }
   }
 
-  private resolvePending(resp: BridgeResponse<any>): void {
-    const p = this.pending.get(resp.requestId);
-    if (!p) return;
-    clearTimeout(p.timer);
-    this.pending.delete(resp.requestId);
-    p.resolve(resp);
-  }
-
-  private rejectAllPending(err: Error): void {
-    for (const [id, p] of this.pending) {
-      clearTimeout(p.timer);
-      p.reject(err);
-      this.pending.delete(id);
-    }
-  }
-
   private async enforceRateLimit(): Promise<void> {
-    const elapsed = Date.now() - this.lastRequestTimestamp;
-    if (elapsed < this.minIntervalMs) {
-      await new Promise((r) => setTimeout(r, this.minIntervalMs - elapsed));
-    }
-    this.lastRequestTimestamp = Date.now();
+    const now = Date.now();
+    const wait = Math.max(0, this.lastRequestTimestamp + this.minIntervalMs - now);
+    this.lastRequestTimestamp = now + wait;
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   }
 
   /** 진단용: GET http://127.0.0.1:<port>/health */
   private handleHttp(req: http.IncomingMessage, res: http.ServerResponse): void {
     if (req.method === 'GET' && (req.url === '/health' || req.url === '/')) {
-      const h = this.getHealth();
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(
         JSON.stringify({
           service: 'maple-auction-mcp-bridge',
-          listening: h.listening,
-          extensionConnected: h.extensionConnected,
-          lastHeartbeatAgeSec: h.lastHeartbeatAgeSec,
-          demoMode: h.demoMode,
+          listening: true,
+          extensionConnected: this.ownerExtensionConnected(),
+          lastHeartbeatAgeSec: this.lastHeartbeatAt ? Math.round((Date.now() - this.lastHeartbeatAt) / 1000) : null,
+          demoMode: this.demoMode,
+          peerCount: this.peers.size,
         })
       );
       return;
     }
     res.writeHead(404);
     res.end();
+  }
+
+  // -------------------------------------------------------------------------
+  // peer 모드
+  // -------------------------------------------------------------------------
+
+  private tryConnectAsPeer(): Promise<boolean> {
+    return new Promise((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${this.port}/peer`);
+      let settled = false;
+      const settle = (v: boolean) => {
+        if (!settled) {
+          settled = true;
+          resolve(v);
+        }
+      };
+      const timer = setTimeout(() => {
+        ws.terminate();
+        settle(false);
+      }, 3000);
+
+      ws.on('open', () => {
+        clearTimeout(timer);
+        this.ownerSocket = ws;
+        this.mode = 'peer';
+        this.listenError = null;
+        log(`다른 MCP 서버 프로세스가 브릿지 포트를 사용 중 → 해당 프로세스를 거쳐 확장과 통신 (peer)`);
+        settle(true);
+      });
+      ws.on('message', (raw) => {
+        let msg: any;
+        try {
+          msg = JSON.parse(raw.toString());
+        } catch {
+          return;
+        }
+        if (msg?.type === 'STATUS') {
+          this.remote = msg as StatusMessage;
+        } else if (msg?.type === 'PEER_RESPONSE' && typeof msg.id === 'string') {
+          const p = this.peerPending.get(msg.id);
+          if (!p) return;
+          clearTimeout(p.timer);
+          this.peerPending.delete(msg.id);
+          if (msg.error) p.reject(new Error(msg.error));
+          else p.resolve(msg.response);
+        }
+      });
+      ws.on('error', () => {
+        clearTimeout(timer);
+        settle(false);
+      });
+      ws.on('close', () => {
+        clearTimeout(timer);
+        settle(false);
+        if (this.ownerSocket === ws) {
+          this.ownerSocket = null;
+          this.remote = null;
+          this.mode = 'starting';
+          this.rejectAll(this.peerPending, new Error('브릿지를 맡은 MCP 서버 프로세스가 종료되었습니다. 잠시 후 다시 시도하세요.'));
+          log('owner 프로세스 연결 종료 → 브릿지 포트 인수 시도');
+          if (!this.stopped) {
+            // 즉시 한 번 시도 후, 실패하면 재시도 루프
+            void this.establish();
+          }
+        }
+      });
+    });
+  }
+
+  private sendAsPeer<TResult>(
+    action: AllowedBridgeAction,
+    payload: unknown,
+    timeoutMs: number
+  ): Promise<BridgeResponse<TResult>> {
+    const ws = this.ownerSocket!;
+    const id = crypto.randomUUID();
+    return new Promise<BridgeResponse<TResult>>((resolve, reject) => {
+      // owner 측 rate limit 대기 시간을 고려해 여유를 둔다
+      const timer = setTimeout(() => {
+        this.peerPending.delete(id);
+        reject(new Error(`브릿지 응답 시간 초과 (action=${action})`));
+      }, timeoutMs + 5000);
+      this.peerPending.set(id, { resolve, reject, timer });
+      ws.send(JSON.stringify({ type: 'PEER_REQUEST', id, action, payload, timeoutMs }), (err) => {
+        if (err) {
+          clearTimeout(timer);
+          this.peerPending.delete(id);
+          reject(new Error(`브릿지 프로세스로 요청 전송 실패: ${err.message}`));
+        }
+      });
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 공개 API
+  // -------------------------------------------------------------------------
+
+  public isExtensionConnected(): boolean {
+    if (this.mode === 'owner') return this.ownerExtensionConnected();
+    if (this.mode === 'peer') return Boolean(this.remote?.extensionConnected);
+    return false;
+  }
+
+  public isDemoMode(): boolean {
+    return this.demoMode;
+  }
+
+  /** 다음 sendAction 호출이 어디서 응답을 받게 되는지 */
+  public currentDataSource(): DataSource | null {
+    if (this.isExtensionConnected()) return 'live';
+    if (this.demoMode) return 'demo';
+    return null;
+  }
+
+  public getLastStatus(): AuctionStatus | null {
+    if (this.mode === 'peer') return this.remote?.lastStatus ?? null;
+    return this.lastStatus;
+  }
+
+  public getHealth(): BridgeHealth {
+    const isPeer = this.mode === 'peer';
+    const hb = isPeer ? (this.remote?.lastHeartbeatAt ?? 0) : this.lastHeartbeatAt;
+    return {
+      port: this.port,
+      mode: this.mode,
+      listening: this.mode === 'owner' || this.mode === 'peer',
+      listenError: this.listenError,
+      extensionConnected: this.isExtensionConnected(),
+      extensionOrigin: isPeer ? (this.remote?.extensionOrigin ?? null) : this.clientOrigin,
+      lastHeartbeatAgeSec: hb ? Math.round((Date.now() - hb) / 1000) : null,
+      lastStatus: this.getLastStatus(),
+      demoMode: this.demoMode,
+      pendingRequests: this.pending.size + this.peerPending.size,
+      peerCount: this.peers.size,
+    };
+  }
+
+  /**
+   * 확장으로 명령 전송 (화이트리스트 검증 필수)
+   */
+  public async sendAction<TPayload, TResult>(
+    action: AllowedBridgeAction,
+    payload: TPayload,
+    timeoutMs = 15000
+  ): Promise<BridgeResponse<TResult>> {
+    assertAllowedBridgeAction(action);
+
+    if (this.mode === 'owner') return this.sendAsOwner<TResult>(action, payload, timeoutMs);
+
+    if (this.mode === 'peer' && this.ownerSocket?.readyState === WebSocket.OPEN) {
+      if (!this.remote?.extensionConnected && this.demoMode) return this.demo.handle<TResult>(action, payload);
+      // 확장 미연결이어도 owner에게 보내면 owner가 원인 메시지를 돌려준다
+      return this.sendAsPeer<TResult>(action, payload, timeoutMs);
+    }
+
+    if (this.demoMode) return this.demo.handle<TResult>(action, payload);
+    throw new Error(this.listenError ?? '브릿지를 준비하는 중입니다. 몇 초 후 다시 시도하세요.');
+  }
+
+  private unavailableMessage(): string {
+    return '브라우저 확장 프로그램이 MCP 브릿지에 연결되어 있지 않습니다. (1) 크롬/웨일에 "Maple Auction MCP Bridge" 확장이 로드되어 있고 옥션 사이트 접근이 허용되어 있는지, (2) https://auction.maplestory.nexon.com/buy 탭이 열려 있고 로그인되어 있는지 확인하세요. 확장은 최대 30초 안에 자동으로 재연결합니다.';
+  }
+
+  private resolveFrom(map: Map<string, PendingRequest>, id: string, resp: BridgeResponse<any>): void {
+    const p = map.get(id);
+    if (!p) return;
+    clearTimeout(p.timer);
+    map.delete(id);
+    p.resolve(resp);
+  }
+
+  private rejectAll(map: Map<string, PendingRequest>, err: Error): void {
+    for (const [id, p] of map) {
+      clearTimeout(p.timer);
+      p.reject(err);
+      map.delete(id);
+    }
   }
 }

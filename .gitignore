@@ -8,3 +8,5 @@ character-cache.json
 .tmp-appdata/
 *.tsbuildinfo
 *.har
+build/
+release/
