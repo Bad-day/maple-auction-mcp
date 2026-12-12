@@ -246,16 +246,103 @@ test('포트 충돌 시 원인이 드러나는 에러', async () => {
   const port = d.port;
   await d.client.close();
   // 같은 포트를 먼저 점유한 뒤 서버 기동
-  const blocker = new (await import('node:net')).Server();
+  const held = new Set();
+  const blocker = new (await import('node:net')).Server((s) => held.add(s));
   await new Promise((r) => blocker.listen(port, '127.0.0.1', r));
   portSeq = port; // 다음 startClient가 같은 포트 사용
   const c = await startClient();
   try {
     const res = await c.client.callTool({ name: 'get_auction_status', arguments: {} });
     assert.equal(res.isError, true);
-    assert.match(res.content[0].text, /이미 사용 중/);
+    assert.match(res.content[0].text, /사용 중/);
   } finally {
     await c.client.close();
     blocker.close();
+    for (const s of held) s.destroy();
+  }
+});
+
+test('MCP 서버 여러 개: 나중에 뜬 서버는 peer로 붙어 확장과 통신, owner 종료 시 포트 인수', async () => {
+  const a = await startClient();
+  portSeq = a.port; // 같은 포트로 두 번째 서버
+  const b = await startClient();
+  assert.equal(b.port, a.port);
+
+  try {
+    const hb = parse(await b.client.callTool({ name: 'get_bridge_health', arguments: {} }));
+    assert.equal(hb.mode, 'peer');
+    assert.equal(hb.listening, true);
+    assert.equal(hb.extensionConnected, false);
+
+    // 확장은 owner(a)에 연결
+    const ext = await connectFakeExtension(a.port, (req) =>
+      req.action === 'GET_STATUS'
+        ? { requestId: req.requestId, success: true, data: liveStatus, timestamp: Date.now() }
+        : { requestId: req.requestId, success: false, error: { code: 'NOT_IMPLEMENTED', message: 'x' }, timestamp: Date.now() }
+    );
+    ext.ws.send(JSON.stringify({ type: 'HEARTBEAT', status: liveStatus }));
+    await new Promise((r) => setTimeout(r, 200));
+
+    // peer(b)를 통해 요청 → owner(a) → 확장
+    const st = parse(await b.client.callTool({ name: 'get_auction_status', arguments: {} }));
+    assert.equal(st.dataSource, 'live');
+    assert.equal(st.character.name, '테스트캐릭');
+    assert.deepEqual(ext.seen, ['GET_STATUS']);
+    const hb2 = parse(await b.client.callTool({ name: 'get_bridge_health', arguments: {} }));
+    assert.equal(hb2.extensionConnected, true);
+    assert.equal(hb2.ready, true);
+
+    // owner 종료 → b가 포트 인수
+    ext.ws.close();
+    await a.client.close();
+    let mode = '';
+    for (let i = 0; i < 30 && mode !== 'owner'; i++) {
+      await new Promise((r) => setTimeout(r, 300));
+      mode = parse(await b.client.callTool({ name: 'get_bridge_health', arguments: {} })).mode;
+    }
+    assert.equal(mode, 'owner');
+
+    // 확장이 재접속하면 b가 직접 처리
+    const ext2 = await connectFakeExtension(b.port, (req) => ({
+      requestId: req.requestId,
+      success: true,
+      data: liveStatus,
+      timestamp: Date.now(),
+    }));
+    const st2 = parse(await b.client.callTool({ name: 'get_auction_status', arguments: {} }));
+    assert.equal(st2.dataSource, 'live');
+    ext2.ws.close();
+  } finally {
+    await b.client.close().catch(() => {});
+    await a.client.close().catch(() => {});
+  }
+});
+
+test('포트가 비면 자동으로 브릿지를 연다 (재시작 불필요)', async () => {
+  const net = await import('node:net');
+  const port = portSeq++;
+  const sockets = new Set();
+  const blocker = new net.Server((s) => {
+    sockets.add(s);
+    s.on('close', () => sockets.delete(s));
+  });
+  await new Promise((r) => blocker.listen(port, '127.0.0.1', r));
+  portSeq = port;
+  const c = await startClient();
+  try {
+    const h1 = parse(await c.client.callTool({ name: 'get_bridge_health', arguments: {} }));
+    assert.equal(h1.mode, 'unavailable');
+    await new Promise((r) => {
+      blocker.close(r);
+      for (const s of sockets) s.destroy();
+    });
+    let mode = '';
+    for (let i = 0; i < 30 && mode !== 'owner'; i++) {
+      await new Promise((r) => setTimeout(r, 300));
+      mode = parse(await c.client.callTool({ name: 'get_bridge_health', arguments: {} })).mode;
+    }
+    assert.equal(mode, 'owner');
+  } finally {
+    await c.client.close();
   }
 });

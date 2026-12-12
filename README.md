@@ -38,6 +38,7 @@ MCP 클라이언트 ──stdio──▶ MCP 서버 (Node.js)
 | 캐릭터 레벨·직업·전투력 | `GET character-info` |
 
 - 원본 응답은 서버의 `normalizer.ts`가 내부 타입으로 변환합니다.
+- MCP 서버가 여러 개 실행돼도 동작합니다 (Claude 앱은 대화·세션마다 서버를 따로 띄울 수 있음). 먼저 포트를 잡은 프로세스가 브릿지를 맡고, 나머지는 `/peer`로 붙어 요청을 중계합니다. 브릿지를 맡은 프로세스가 종료되거나 포트가 비면 남은 프로세스가 자동으로 이어받습니다.
 
 ## MCP 도구
 
@@ -83,6 +84,12 @@ MCP 클라이언트 ──stdio──▶ MCP 서버 (Node.js)
 
 ## 설치
 
+### Claude 데스크톱 앱 (권장)
+
+1. [Releases](https://github.com/Bad-day/maple-auction-mcp/releases) 또는 `npm run pack:mcpb`로 만든 `maple-auction-mcp-<버전>.mcpb`를 준비합니다.
+2. Claude 앱 **설정 → 확장 프로그램** 화면에 파일을 끌어다 놓거나, **고급 설정 → 확장 프로그램 설치**로 선택합니다. 앱 내장 Node.js로 실행되므로 Node.js 설치가 필요 없습니다.
+3. 아래 "브라우저 확장 로드"를 진행합니다.
+
 ### 1. 빌드 (Node.js 18 이상)
 
 ```bash
@@ -91,12 +98,13 @@ npm run build
 npm test        # 선택: 단위 + 통합 테스트
 ```
 
-### 2. 크롬 확장 로드
+### 2. 브라우저 확장 로드 (크롬 / 웨일 등 Chromium 계열)
 
-1. `chrome://extensions`를 엽니다.
+1. `chrome://extensions` (웨일: `whale://extensions`)를 엽니다.
 2. 개발자 모드를 켜고 **압축해제된 확장 프로그램을 로드합니다**를 누른 뒤, `packages/chrome-extension` 폴더를 선택합니다.
 3. 이미 로드돼 있었다면 확장의 **새로고침** 버튼을 누르고, 열려 있는 옥션 탭도 F5로 새로고침합니다.
-4. `https://auction.maplestory.nexon.com/buy`에서 로그인합니다.
+4. 확장 아이콘을 눌러 `auction.maplestory.nexon.com` 사이트 접근을 **허용**합니다 ("액세스가 요청됨"으로 표시되면 확장이 옥션 페이지에서 동작하지 않음).
+5. `https://auction.maplestory.nexon.com/buy`에서 로그인합니다.
 
 ### 3. MCP 클라이언트 등록
 
@@ -156,7 +164,7 @@ claude mcp add maple-auction -e NEXON_OPEN_API_KEY=<키> -- node "<프로젝트 
 | 증상 | 원인 / 조치 |
 | :--- | :--- |
 | `확장 프로그램이 MCP 브릿지에 연결되어 있지 않습니다` | 확장이 로드됐는지, 옥션 탭이 열려 있는지 확인. 확장은 최대 30초 안에 자동 재연결 |
-| `브릿지 포트 ... 이미 사용 중` | 다른 MCP 서버 인스턴스가 실행 중. 중복 등록을 제거하거나 포트 변경 |
+| `브릿지 포트 ... 다른 프로그램이 사용 중` | 이 MCP가 아닌 프로그램(이전 Python 서버 등)이 포트 사용 중. 종료하면 자동으로 다시 연결 |
 | `웹 옥션 세션 정보(...)를 아직 확보하지 못했습니다` | 확장 설치·업데이트 후 옥션 탭을 새로고침하지 않은 경우. F5 후 재시도 |
 | `[NOT_LOGGED_IN] ... HTTP 401/403` | 옥션 로그인 세션 만료. 다시 로그인 |
 | 결과에 `unmetConditions`가 있음 | 웹 옥션 필터 결과가 요청 조건과 다르게 계산됨. 해당 필터 의미를 확인 필요 |

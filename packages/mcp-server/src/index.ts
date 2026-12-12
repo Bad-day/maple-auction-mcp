@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { MapleAuctionMcpService } from './service.js';
 import { log } from './log.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 
 const potentialGrade = z.enum(['노멀', '레어', '에픽', '유니크', '레전드리']);
 

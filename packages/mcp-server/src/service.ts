@@ -148,9 +148,10 @@ export class MapleAuctionMcpService {
     const h = this.bridge.getHealth();
     const hints: string[] = [];
     if (h.listenError) hints.push(h.listenError);
+    else if (h.mode === 'starting') hints.push('브릿지 연결을 준비하는 중입니다. 몇 초 후 다시 확인하세요.');
     else if (!h.extensionConnected)
       hints.push(
-        '확장 프로그램 미연결: chrome://extensions에서 확장을 로드하고 https://auction.maplestory.nexon.com/buy 탭을 열어 로그인하세요.'
+        '브라우저 확장 미연결: 크롬/웨일 확장 관리(chrome://extensions, whale://extensions)에서 확장을 로드하고, 옥션 사이트 접근을 허용한 뒤 https://auction.maplestory.nexon.com/buy 탭을 열어 로그인하세요.'
       );
     if (h.lastStatus && !h.lastStatus.loggedIn) hints.push('옥션 탭이 로그인되지 않은 상태입니다.');
     if (!this.nexonApi.hasApiKey())
