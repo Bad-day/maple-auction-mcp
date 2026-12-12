@@ -266,14 +266,14 @@
   function apiError(requestId, res, what) {
     let code = res.code || 'NETWORK_ERROR';
     if (res.status === 401 || res.status === 403) code = 'NOT_LOGGED_IN';
-    if (res.status === 429) code = 'QUOTA_EXCEEDED';
     const statusText = res.status ? `HTTP ${res.status}` : '요청 실패';
-    return {
-      requestId,
-      success: false,
-      error: { code, message: `${what} 실패 (${statusText}): ${res.errorText || '응답 없음'}` },
-      timestamp: Date.now(),
-    };
+    let message = `${what} 실패 (${statusText}): ${res.errorText || '응답 없음'}`;
+    if (res.status === 429) {
+      // 일일 검색 횟수 소진이 아니라 짧은 시간 내 호출 과다 (거부된 요청은 횟수가 차감되지 않는 것으로 관측됨)
+      code = 'RATE_LIMITED';
+      message = `${what} 실패: 웹 옥션 호출 간격 제한 (HTTP 429). 잠시 후 다시 시도하세요. 원본 응답: ${res.errorText || '없음'}`;
+    }
+    return { requestId, success: false, error: { code, message }, timestamp: Date.now() };
   }
 
   async function refreshCapturedEndpoints() {

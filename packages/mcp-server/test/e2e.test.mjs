@@ -346,3 +346,51 @@ test('포트가 비면 자동으로 브릿지를 연다 (재시작 불필요)', 
     await c.client.close();
   }
 });
+
+test('검색·시세 호출 간격 유지 + HTTP 429 시 자동 재시도', async () => {
+  const fx = (n) => JSON.parse(fs.readFileSync(path.join(here, '..', 'fixtures', n), 'utf8'));
+  const search = fx('search.json');
+  const dailyLimit = fx('daily-limit.json');
+  const d = await startClient({ MAPLE_AUCTION_MIN_INTERVAL_MS: '400', MAPLE_AUCTION_RATE_LIMIT_BACKOFF_MS: '200,300' });
+  const times = [];
+  let limitedLeft = 0;
+  const ext = await connectFakeExtension(d.port, (req) => {
+    times.push({ action: req.action, at: Date.now(), kw: req.payload?.body?.filters?.keyword });
+    if (limitedLeft > 0) {
+      limitedLeft--;
+      return { requestId: req.requestId, success: false, error: { code: 'RATE_LIMITED', message: '429' }, timestamp: Date.now() };
+    }
+    return { requestId: req.requestId, success: true, data: { raw: search, dailyLimit }, timestamp: Date.now() };
+  });
+  try {
+    const h = parse(await d.client.callTool({ name: 'get_bridge_health', arguments: {} }));
+    assert.equal(h.minIntervalMs, 400);
+
+    // 동시 호출 3건 → 확장에는 400ms 이상 간격으로 도착
+    await Promise.all(
+      ['가', '나', '다'].map((kw) => d.client.callTool({ name: 'get_market_price', arguments: { itemName: kw } }))
+    );
+    const t = times.filter((x) => x.action === 'GET_MARKET_PRICE').map((x) => x.at).sort((a, b) => a - b);
+    assert.equal(t.length, 3);
+    assert.ok(t[1] - t[0] >= 380 && t[2] - t[1] >= 380, `간격: ${t[1] - t[0]}, ${t[2] - t[1]}`);
+
+    // 429 두 번 후 성공 → 사용자에게는 성공
+    times.length = 0;
+    limitedLeft = 2;
+    const ok = parse(await d.client.callTool({ name: 'search_auction_items', arguments: { itemName: '재시도 성공' } }));
+    assert.equal(ok.items.length, 5);
+    assert.equal(times.filter((x) => x.action === 'SEARCH_ITEMS').length, 3);
+
+    // 계속 429 → 재시도 2회 후 RATE_LIMITED 에러 (QUOTA_EXCEEDED 아님)
+    times.length = 0;
+    limitedLeft = 99;
+    const fail = await d.client.callTool({ name: 'search_auction_items', arguments: { itemName: '재시도 실패' } });
+    assert.equal(fail.isError, true);
+    assert.match(fail.content[0].text, /RATE_LIMITED/);
+    assert.match(fail.content[0].text, /재시도 2회/);
+    assert.equal(times.filter((x) => x.action === 'SEARCH_ITEMS').length, 3);
+  } finally {
+    ext.ws.close();
+    await d.client.close();
+  }
+});

@@ -145,6 +145,8 @@ claude mcp add maple-auction -e NEXON_OPEN_API_KEY=<키> -- node "<프로젝트 
 | `NEXON_OPEN_API_KEY` | 없음 | [Nexon Open API](https://openapi.nexon.com) 키. 캐릭터 장비 조회와 스펙업 비교에 필요 (`--api-key` 인자로도 지정 가능) |
 | `MAPLE_AUCTION_BRIDGE_PORT` | `19595` | 브릿지 포트. 바꾸면 `background.js`의 `BRIDGE_PORT`도 같이 변경 |
 | `MAPLE_AUCTION_EXTENSION_ID` | 없음 | 지정하면 해당 확장 ID의 연결만 허용 |
+| `MAPLE_AUCTION_MIN_INTERVAL_MS` | `3000` | 검색·시세 호출 최소 간격 (모든 MCP 서버 프로세스 합산) |
+| `MAPLE_AUCTION_RATE_LIMIT_BACKOFF_MS` | `5000,10000` | 웹 옥션 HTTP 429 수신 시 재시도 대기 (목록 길이 = 최대 재시도 횟수) |
 | `MAPLE_AUCTION_DEMO_MODE` | `false` | `true`면 확장이 연결되지 않았을 때 `fixtures/`의 샘플 응답을 반환 (`dataSource: "demo"` 표시) |
 
 ## 사용 예시
@@ -166,6 +168,7 @@ claude mcp add maple-auction -e NEXON_OPEN_API_KEY=<키> -- node "<프로젝트 
 | `확장 프로그램이 MCP 브릿지에 연결되어 있지 않습니다` | 확장이 로드됐는지, 옥션 탭이 열려 있는지 확인. 확장은 최대 30초 안에 자동 재연결 |
 | `브릿지 포트 ... 다른 프로그램이 사용 중` | 이 MCP가 아닌 프로그램(이전 Python 서버 등)이 포트 사용 중. 종료하면 자동으로 다시 연결 |
 | `웹 옥션 세션 정보(...)를 아직 확보하지 못했습니다` | 확장 설치·업데이트 후 옥션 탭을 새로고침하지 않은 경우. F5 후 재시도 |
+| `[RATE_LIMITED] ... HTTP 429` | 짧은 시간에 호출이 많아 웹 옥션이 거부. 서버가 5초·10초 후 자동 재시도하며, 그래도 실패하면 잠시 후 다시 요청. 일일 검색 횟수 소진과는 다름 (거부된 요청은 횟수 미차감으로 관측) |
 | `[NOT_LOGGED_IN] ... HTTP 401/403` | 옥션 로그인 세션 만료. 다시 로그인 |
 | 결과에 `unmetConditions`가 있음 | 웹 옥션 필터 결과가 요청 조건과 다르게 계산됨. 해당 필터 의미를 확인 필요 |
 
@@ -195,6 +198,6 @@ packages/
 ## 제한 사항
 
 - 웹 옥션의 비공개 내부 API를 사용합니다. 넥슨이 API를 변경하면 동작이 멈출 수 있습니다.
-- 사이트 자동화는 넥슨 이용약관상 제재 대상이 될 수 있습니다. 검색·시세 요청에는 최소 1.2초 간격 제한이 있으니, 호출 빈도를 낮게 유지하세요.
+- 사이트 자동화는 넥슨 이용약관상 제재 대상이 될 수 있습니다. 검색·시세 요청은 기본 3초 간격으로 실행되며(1.2초 간격에서 HTTP 429 실측), 호출 빈도를 낮게 유지하세요.
 - `compare_spec_up`의 최종 데미지 계산은 단순화한 근사식입니다. 실제 수치와 다를 수 있습니다.
 - `open_item_in_browser`의 개별 매물 하이라이트는 화면 요소 선택자가 확정되지 않아 동작하지 않을 수 있습니다.

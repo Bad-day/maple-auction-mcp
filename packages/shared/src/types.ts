@@ -396,7 +396,7 @@ export interface BridgeResponse<T = unknown> {
   success: boolean;
   data?: T;
   error?: {
-    code: 'NOT_LOGGED_IN' | 'QUOTA_EXCEEDED' | 'FORBIDDEN_ACTION' | 'TAB_NOT_FOUND' | 'NETWORK_ERROR' | 'INTERNAL_ERROR' | 'NOT_IMPLEMENTED' | 'UNMAPPED_RESPONSE' | 'BRIDGE_UNAVAILABLE';
+    code: 'NOT_LOGGED_IN' | 'QUOTA_EXCEEDED' | 'RATE_LIMITED' | 'FORBIDDEN_ACTION' | 'TAB_NOT_FOUND' | 'NETWORK_ERROR' | 'INTERNAL_ERROR' | 'NOT_IMPLEMENTED' | 'UNMAPPED_RESPONSE' | 'BRIDGE_UNAVAILABLE';
     message: string;
   };
   timestamp: number;

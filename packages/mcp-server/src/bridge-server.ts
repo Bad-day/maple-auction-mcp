@@ -40,6 +40,8 @@ export interface BridgeHealth {
   demoMode: boolean;
   pendingRequests: number;
   peerCount: number;
+  /** 검색·시세 최소 호출 간격 (ms) */
+  minIntervalMs: number;
 }
 
 interface StatusMessage {
@@ -51,6 +53,21 @@ interface StatusMessage {
 }
 
 const RETRY_MS = 3000;
+
+function parseMsList(v: string | undefined, fallback: number[]): number[] {
+  if (!v) return fallback;
+  const list = v.split(',').map((x) => Number(x.trim())).filter((x) => Number.isFinite(x) && x >= 0);
+  return list.length ? list : fallback;
+}
+
+/**
+ * 웹 옥션 검색·시세 호출 최소 간격.
+ * 실측: 1.2초 간격 연속 호출에서 HTTP 429 발생 → 기본 3초. MAPLE_AUCTION_MIN_INTERVAL_MS 로 조정 가능.
+ */
+const DEFAULT_MIN_INTERVAL_MS = 3000;
+/** HTTP 429 수신 시 재시도 대기 (최대 재시도 횟수 = 목록 길이). 실측: 약 10초 후 재시도 성공 */
+const DEFAULT_RATE_LIMIT_BACKOFF_MS = [5000, 10000];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * MCP 서버 ↔ 크롬(웨일 등 Chromium) 확장 브릿지.
@@ -80,7 +97,8 @@ export class LocalBridgeServer {
   private peers = new Set<WebSocket>();
   private lastStatus: AuctionStatus | null = null;
   private lastHeartbeatAt = 0;
-  private lastRequestTimestamp = 0;
+  /** 다음 검색·시세 호출이 가능한 시각 (모든 peer 요청 포함 전역) */
+  private nextAllowedAt = 0;
 
   // peer 상태
   private ownerSocket: WebSocket | null = null;
@@ -89,7 +107,11 @@ export class LocalBridgeServer {
 
   private readonly demo = new DemoBridge();
   /** 넥슨 웹 옥션 과호출 방지용 최소 간격 (검색/시세) — owner에서 모든 peer 요청까지 합쳐 적용 */
-  private readonly minIntervalMs = 1200;
+  private readonly minIntervalMs = Number(process.env.MAPLE_AUCTION_MIN_INTERVAL_MS) || DEFAULT_MIN_INTERVAL_MS;
+  private readonly rateLimitBackoffMs = parseMsList(
+    process.env.MAPLE_AUCTION_RATE_LIMIT_BACKOFF_MS,
+    DEFAULT_RATE_LIMIT_BACKOFF_MS
+  );
 
   constructor(
     private readonly port = Number(process.env.MAPLE_AUCTION_BRIDGE_PORT || 19595),
@@ -333,7 +355,31 @@ export class LocalBridgeServer {
     return this.client !== null && this.client.readyState === WebSocket.OPEN;
   }
 
+  /**
+   * 확장으로 요청 전송 + HTTP 429(호출 간격 제한) 시 대기 후 재시도.
+   * 429 대기 시간은 전역 nextAllowedAt 에도 반영해 다른 요청(peer 포함)도 함께 늦춘다.
+   */
   private async sendAsOwner<TResult>(
+    action: AllowedBridgeAction,
+    payload: unknown,
+    timeoutMs: number
+  ): Promise<BridgeResponse<TResult>> {
+    for (let attempt = 0; ; attempt++) {
+      const resp = await this.sendOnceAsOwner<TResult>(action, payload, timeoutMs);
+      if (resp.success || resp.error?.code !== 'RATE_LIMITED' || attempt >= this.rateLimitBackoffMs.length) {
+        if (!resp.success && resp.error?.code === 'RATE_LIMITED') {
+          resp.error.message += ` (자동 재시도 ${attempt}회 후에도 제한됨)`;
+        }
+        return resp;
+      }
+      const wait = this.rateLimitBackoffMs[attempt];
+      log(`웹 옥션 호출 간격 제한(429) → ${wait}ms 후 재시도 (${attempt + 1}/${this.rateLimitBackoffMs.length}, action=${action})`);
+      this.nextAllowedAt = Math.max(this.nextAllowedAt, Date.now() + wait);
+      await sleep(wait);
+    }
+  }
+
+  private async sendOnceAsOwner<TResult>(
     action: AllowedBridgeAction,
     payload: unknown,
     timeoutMs: number
@@ -386,11 +432,12 @@ export class LocalBridgeServer {
     }
   }
 
+  /** 검색·시세 호출을 전역 큐처럼 minIntervalMs 간격으로 배치 (동시 요청도 순서대로 간격 유지) */
   private async enforceRateLimit(): Promise<void> {
     const now = Date.now();
-    const wait = Math.max(0, this.lastRequestTimestamp + this.minIntervalMs - now);
-    this.lastRequestTimestamp = now + wait;
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    const slot = Math.max(now, this.nextAllowedAt);
+    this.nextAllowedAt = slot + this.minIntervalMs;
+    if (slot > now) await sleep(slot - now);
   }
 
   /** 진단용: GET http://127.0.0.1:<port>/health */
@@ -488,11 +535,13 @@ export class LocalBridgeServer {
     const ws = this.ownerSocket!;
     const id = crypto.randomUUID();
     return new Promise<BridgeResponse<TResult>>((resolve, reject) => {
-      // owner 측 rate limit 대기 시간을 고려해 여유를 둔다
+      // owner 측 호출 간격 대기·429 재시도 시간을 고려해 여유를 둔다
+      const budget = timeoutMs * (this.rateLimitBackoffMs.length + 1) +
+        this.rateLimitBackoffMs.reduce((a, b) => a + b, 0) + 30000;
       const timer = setTimeout(() => {
         this.peerPending.delete(id);
         reject(new Error(`브릿지 응답 시간 초과 (action=${action})`));
-      }, timeoutMs + 5000);
+      }, budget);
       this.peerPending.set(id, { resolve, reject, timer });
       ws.send(JSON.stringify({ type: 'PEER_REQUEST', id, action, payload, timeoutMs }), (err) => {
         if (err) {
@@ -545,6 +594,7 @@ export class LocalBridgeServer {
       demoMode: this.demoMode,
       pendingRequests: this.pending.size + this.peerPending.size,
       peerCount: this.peers.size,
+      minIntervalMs: this.minIntervalMs,
     };
   }
 
