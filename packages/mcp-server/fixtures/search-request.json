@@ -1,0 +1,12 @@
+{
+ "worldId": 5,
+ "accountId": 10000001,
+ "page": 1,
+ "limit": 20,
+ "sortType": "PRICE_PER_ITEM_ASC",
+ "filters": {
+  "keyword": "에테르넬 파이렛 케이프"
+ },
+ "saveRecentKeyword": true,
+ "characterId": 20000002
+}

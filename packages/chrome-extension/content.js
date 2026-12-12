@@ -6,14 +6,8 @@
 (function () {
   let capturedEndpoints = [];
 
-  window.addEventListener('MAPLE_AUCTION_API_CAPTURED', (e) => {
-    if (e.detail?.capturedEndpoints) {
-      capturedEndpoints = e.detail.capturedEndpoints;
-    }
-  });
-
   /**
-   * 한국어 메소/전투력 문자열("344억 4263만 477" / "9761만 8592")을 숫자로 변환
+   * 한국어 메소/전투력 문자열("12억 3456만 7890" / "1억 2345만")을 숫자로 변환
    */
   function parseKoreanNumber(text) {
     if (!text) return 0;
@@ -68,8 +62,8 @@
   /**
    * 웹 옥션 상단 배너 파서
    * 실제 웹 옥션 DOM 텍스트 노드 분리 구조:
-   * ["MVP", "낑선", "Lv.", "293", "아크", "전투력", "9761만 8592", "344억 4263만 477", "343"]
-   * ("Lv."와 "293", "전투력"과 "9761만 8592"가 별도 텍스트 노드로 분리되어 있음)
+   * ["<MVP 등급>", "<닉네임>", "Lv.", "<레벨>", "<직업>", "전투력", "<전투력>", "<보유 메소>", "<메이플포인트>"]
+   * ("Lv."와 레벨 숫자, "전투력"과 전투력 값이 별도 텍스트 노드로 분리되어 있음)
    */
   function parseAuctionDomStatus() {
     const bodyText = document.body?.innerText || '';
@@ -96,10 +90,10 @@
         ? tokens.slice(logoutIdx + 1, buyTabIdx)
         : tokens.slice(0, 40);
 
-    // 3. "Lv." 또는 "Lv.293" 노드 위치 찾기 ("Lv." 단독 텍스트 노드도 정확히 매칭!)
+    // 3. "Lv." 또는 "Lv.293" 노드 위치 찾기 ("Lv." 단독 텍스트 노드도 매칭)
     const lvIdx = bannerTokens.findIndex((t) => /^Lv\.?(\s*\d+)?$/i.test(t.trim()) || /^Lv\./i.test(t.trim()));
 
-    // 4. 캐릭터 닉네임 추출: "Lv." 직전 토큰 ("낑선")
+    // 4. 캐릭터 닉네임 추출: "Lv." 직전 토큰
     const ignoredPreLvTokens = new Set([
       'MVP',
       '브론즈',
@@ -127,7 +121,7 @@
       }
     }
 
-    // 5. 레벨("293"), 직업("아크"), 전투력("9761만 8592") 추출
+    // 5. 레벨, 직업, 전투력 추출
     let level = 0;
     let job = '';
     let combatPowerFormatted = '';
@@ -140,7 +134,7 @@
 
       if (inlineLvMatch) {
         level = Number(inlineLvMatch[1]);
-        // 만약 한 노드에 "Lv.293 | 아크 | 전투력 9761만 8592"가 통째로 들어있는 경우
+        // 한 노드에 "Lv.<레벨> | <직업> | 전투력 <값>"이 통째로 들어있는 경우
         const singleNodeMatch = lvToken.match(
           /Lv\.?\s*(\d+)\s*[|·\s]+([가-힣A-Za-z()]+)\s*[|·\s]+전투력\s*([0-9조억만,\s]+)/i
         );
@@ -150,7 +144,7 @@
           afterCombatTokenIdx = lvIdx + 1;
         }
       } else if (lvIdx + 1 < bannerTokens.length && /^\d+$/.test(bannerTokens[lvIdx + 1].trim())) {
-        // "Lv." 노드 바로 다음 노드가 "293"인 경우
+        // "Lv." 노드 바로 다음 노드가 레벨 숫자인 경우
         level = Number(bannerTokens[lvIdx + 1].trim());
         jobStartIdx = lvIdx + 2;
       }
@@ -158,7 +152,7 @@
       // "전투력" 토큰 찾기
       const cpTokenIdx = bannerTokens.findIndex((t, idx) => idx >= lvIdx && t.includes('전투력'));
       if (cpTokenIdx !== -1) {
-        // 레벨 토큰과 "전투력" 토큰 사이에 있는 직업명("아크") 추출
+        // 레벨 토큰과 "전투력" 토큰 사이에 있는 직업명 추출
         if (!job) {
           for (let i = jobStartIdx; i < cpTokenIdx; i++) {
             const tok = bannerTokens[i].replace(/[|·]/g, '').trim();
@@ -172,11 +166,11 @@
         const cpToken = bannerTokens[cpTokenIdx].trim();
         const inlineCp = (cpToken.split('전투력')[1] || '').replace(/[|·]/g, '').trim();
         if (inlineCp && /[0-9]/.test(inlineCp)) {
-          // "전투력 9761만 8592"가 한 노드인 경우
+          // "전투력 <값>"이 한 노드인 경우
           combatPowerFormatted = inlineCp;
           afterCombatTokenIdx = cpTokenIdx + 1;
         } else {
-          // "전투력" 다음 노드가 "9761만 8592"인 경우
+          // "전투력" 다음 노드가 값인 경우
           for (let i = cpTokenIdx + 1; i < bannerTokens.length; i++) {
             const candidateCp = bannerTokens[i].replace(/[|·]/g, '').trim();
             if (candidateCp && /[0-9]/.test(candidateCp)) {
@@ -238,28 +232,54 @@
   }
 
   /**
-   * MAIN 월드의 interceptor.js에 명령 전달 후 응답 수신
+   * MAIN 월드 interceptor.js의 화이트리스트 API 실행기 호출
+   * 결과: { ok, status, data, errorText, code }
    */
-  function callMainInterceptor(action, payload) {
+  function callApi(op, payload, timeoutMs = 15000) {
     return new Promise((resolve) => {
-      const requestId = `exec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const requestId = `exec-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+      let timer = null;
       const handler = (event) => {
-        if (event.detail?.requestId === requestId) {
-          window.removeEventListener('MAPLE_AUCTION_BRIDGE_RESULT', handler);
-          resolve(event.detail);
+        let res;
+        try {
+          res = JSON.parse(event.detail);
+        } catch {
+          return;
         }
+        if (res?.requestId !== requestId) return;
+        window.removeEventListener('MAPLE_AUCTION_BRIDGE_RESULT', handler);
+        clearTimeout(timer);
+        resolve(res);
       };
       window.addEventListener('MAPLE_AUCTION_BRIDGE_RESULT', handler);
-      window.dispatchEvent(
-        new CustomEvent('MAPLE_AUCTION_BRIDGE_EXEC', {
-          detail: { requestId, action, payload },
-        })
-      );
-      setTimeout(() => {
+      timer = setTimeout(() => {
         window.removeEventListener('MAPLE_AUCTION_BRIDGE_RESULT', handler);
-        resolve({ ok: false, error: 'Interceptor timeout' });
-      }, 4000);
+        resolve({ ok: false, status: 0, code: 'NETWORK_ERROR', errorText: `웹 옥션 API 응답 시간 초과 (${op})` });
+      }, timeoutMs);
+      window.dispatchEvent(
+        new CustomEvent('MAPLE_AUCTION_BRIDGE_EXEC', { detail: JSON.stringify({ requestId, op, payload }) })
+      );
     });
+  }
+
+  /** API 실패 결과 → 브릿지 에러 응답 */
+  function apiError(requestId, res, what) {
+    let code = res.code || 'NETWORK_ERROR';
+    if (res.status === 401 || res.status === 403) code = 'NOT_LOGGED_IN';
+    if (res.status === 429) code = 'QUOTA_EXCEEDED';
+    const statusText = res.status ? `HTTP ${res.status}` : '요청 실패';
+    return {
+      requestId,
+      success: false,
+      error: { code, message: `${what} 실패 (${statusText}): ${res.errorText || '응답 없음'}` },
+      timestamp: Date.now(),
+    };
+  }
+
+  async function refreshCapturedEndpoints() {
+    const res = await callApi('GET_CONTEXT', {}, 2000);
+    if (res.ok && res.data) capturedEndpoints = res.data.capturedEndpoints || [];
+    return res.data || null;
   }
 
   /**
@@ -355,12 +375,32 @@
         const status = parseAuctionDomStatus();
 
         if (request.action === 'GET_STATUS') {
-          sendResponse({
-            requestId: request.requestId,
-            success: true,
-            data: status,
-            timestamp: Date.now(),
-          });
+          await refreshCapturedEndpoints();
+          status.capturedEndpoints = capturedEndpoints;
+          // 검색 횟수는 DOM 대신 API 값 사용 (조회는 횟수를 소모하지 않음)
+          const limit = await callApi('DAILY_LIMIT', {}, 5000);
+          if (limit.ok && limit.data?.search) {
+            const sLimit = Number(limit.data.search.limit) || 100;
+            const sRemain = Number(limit.data.search.remaining) || 0;
+            const rLimit = Number(limit.data.register?.limit) || 20;
+            const rRemain = Number(limit.data.register?.remaining ?? rLimit);
+            status.quota = {
+              searchUsed: Math.max(0, sLimit - sRemain),
+              searchLimit: sLimit,
+              searchRemaining: sRemain,
+              sellUsed: Math.max(0, rLimit - rRemain),
+              sellLimit: rLimit,
+            };
+          }
+          const info = await callApi('CHARACTER_INFO', {}, 5000);
+          if (info.ok && info.data && status.character) {
+            status.character.level = info.data.level ?? status.character.level;
+            status.character.job = info.data.job ?? status.character.job;
+            if (info.data.attackPower) {
+              status.character.combatPower = Number(info.data.attackPower);
+            }
+          }
+          sendResponse({ requestId: request.requestId, success: true, data: status, timestamp: Date.now() });
           return;
         }
 
@@ -378,61 +418,47 @@
           return;
         }
 
-        if (request.action === 'SEARCH_ITEMS') {
-          const domRes = await callMainInterceptor('TRIGGER_DOM_SEARCH', request.payload);
-          const refreshedStatus = parseAuctionDomStatus();
-          const rawList = Array.isArray(domRes.lastSearchResponse?.items)
-            ? domRes.lastSearchResponse.items
-            : [];
-          sendResponse({
-            requestId: request.requestId,
-            success: true,
-            data: {
-              items: rawList,
-              quota: refreshedStatus.quota,
-            },
-            timestamp: Date.now(),
-          });
+        const rid = request.requestId;
+        const ok = (data) => sendResponse({ requestId: rid, success: true, data, timestamp: Date.now() });
+
+        if (request.action === 'SEARCH_ITEMS' || request.action === 'GET_MARKET_PRICE') {
+          const op = request.action === 'SEARCH_ITEMS' ? 'SEARCH_ACTIVE' : 'SEARCH_SOLD';
+          const what = request.action === 'SEARCH_ITEMS' ? '매물 검색' : '시세 조회';
+          const res = await callApi(op, request.payload);
+          if (!res.ok) {
+            sendResponse(apiError(rid, res, what));
+            return;
+          }
+          // 검색 후 남은 횟수 (조회 자체는 횟수를 소모하지 않음)
+          const limit = await callApi('DAILY_LIMIT', {}, 5000);
+          ok({ raw: res.data, dailyLimit: limit.ok ? limit.data : null });
           return;
         }
 
-        if (request.action === 'GET_MARKET_PRICE') {
-          focusTabAndHighlightItem('market');
-          const domRes = await callMainInterceptor('TRIGGER_DOM_SEARCH', request.payload);
-          const refreshedStatus = parseAuctionDomStatus();
-          const rawRecords = Array.isArray(domRes.lastMarketPriceResponse?.records)
-            ? domRes.lastMarketPriceResponse.records
-            : [];
-          sendResponse({
-            requestId: request.requestId,
-            success: true,
-            data: {
-              records: rawRecords,
-              quota: refreshedStatus.quota,
-            },
-            timestamp: Date.now(),
-          });
+        if (request.action === 'GET_WISHLIST') {
+          const res = await callApi('WISHLIST_GET', {});
+          if (!res.ok) {
+            sendResponse(apiError(rid, res, '찜목록 조회'));
+            return;
+          }
+          ok({ raw: res.data });
           return;
         }
 
-        if (
-          request.action === 'GET_WISHLIST' ||
-          request.action === 'ADD_WISHLIST' ||
-          request.action === 'REMOVE_WISHLIST'
-        ) {
-          const captured = await callMainInterceptor('GET_CAPTURED_STATE', {});
-          sendResponse({
-            requestId: request.requestId,
-            success: true,
-            data: {
-              itemId: request.payload?.itemId,
-              items: captured.lastWishlistResponse?.items || [],
-              wishlistCount: (captured.lastWishlistResponse?.items || []).length,
-              wishlistMaxSlots: 10,
-              maxSlots: 10,
-            },
-            timestamp: Date.now(),
-          });
+        if (request.action === 'ADD_WISHLIST' || request.action === 'REMOVE_WISHLIST') {
+          const isAdd = request.action === 'ADD_WISHLIST';
+          const res = await callApi(isAdd ? 'WISHLIST_ADD' : 'WISHLIST_REMOVE', request.payload);
+          if (!res.ok) {
+            sendResponse(apiError(rid, res, isAdd ? '찜 등록' : '찜 해제'));
+            return;
+          }
+          // 변경 결과 검증용으로 찜목록 재조회
+          const list = await callApi('WISHLIST_GET', {});
+          if (!list.ok) {
+            sendResponse(apiError(rid, list, '찜목록 재조회'));
+            return;
+          }
+          ok({ raw: list.data });
           return;
         }
 

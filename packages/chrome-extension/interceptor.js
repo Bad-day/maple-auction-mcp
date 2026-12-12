@@ -1,242 +1,277 @@
 /**
- * Maple Auction MCP Bridge - MAIN World Network Interceptor & Safe Executor
+ * Maple Auction MCP Bridge - MAIN world API executor
  * 실행 대상: https://auction.maplestory.nexon.com/*
  *
- * 역할:
- * 1. 웹 옥션 SPA가 호출하는 내부 fetch/XHR 응답을 자동 스니핑하여 최신 매물/시세/찜 JSON을 캡처
- * 2. MCP 브릿지로부터 전달된 조회/찜 요청을 안전하게 수행
- * 3. [보안 가드] 브릿지를 통한 직접 구매(purchase/buy) 및 판매 등록(sell/register) API 호출 원천 차단
+ * 1. 페이지가 보내는 웹 옥션 API 요청에서 세션 컨텍스트를 수집한다.
+ *    - accountId / worldId / characterId (쿼리스트링·JSON 바디)
+ *    - x-client-version / x-device-id / x-platform 헤더
+ * 2. content.js 요청을 받아, 화이트리스트에 있는 조회·찜 API만 페이지 세션(쿠키)으로 직접 호출한다.
+ *    임의 URL/메서드 호출 경로는 없다. 구매·판매 엔드포인트는 호출할 방법이 없다.
+ *
+ * 월드 간(MAIN ↔ ISOLATED) 메시지는 JSON 문자열로 주고받는다.
  */
-
 (function () {
   if (window.__MAPLE_AUCTION_MCP_INTERCEPTOR_INSTALLED__) return;
   window.__MAPLE_AUCTION_MCP_INTERCEPTOR_INSTALLED__ = true;
 
-  const state = {
-    capturedEndpoints: new Set(),
-    lastSearchResponse: null,
-    lastMarketPriceResponse: null,
-    lastWishlistResponse: null,
-    lastTemplates: {
-      search: null,
-      marketPrice: null,
-      wishlistGet: null,
-      wishlistToggle: null,
-    },
+  const API_ORIGIN = 'https://api.mskr.nexon.com';
+  const API_BASE = `${API_ORIGIN}/v1/market/web`;
+  const CAPTURE_HEADERS = ['x-client-version', 'x-device-id', 'x-platform'];
+
+  const ctx = {
+    accountId: null,
+    worldId: null,
+    characterId: null,
+    headers: {},
+    updatedAt: null,
   };
+  const capturedEndpoints = new Set();
 
-  /**
-   * URL이 절대 호출되어서는 안 되는 결제/판매 트랜잭션 엔드포인트인지 판별
-   */
-  function isForbiddenTransactionEndpoint(url, method, bodyText) {
-    const lowerUrl = String(url || '').toLowerCase();
-    const upperMethod = String(method || 'GET').toUpperCase();
-    if (upperMethod === 'GET') return false;
+  const originalFetch = window.fetch.bind(window);
 
-    const forbiddenPatterns = [
-      '/purchase',
-      '/buy/item',
-      '/buy/confirm',
-      '/order',
-      '/trade/buy',
-      '/sell/register',
-      '/sell/item',
-      '/cancel-sale',
-    ];
-    for (const pat of forbiddenPatterns) {
-      if (lowerUrl.includes(pat)) return true;
+  // -------------------------------------------------------------------------
+  // 1. 세션 컨텍스트 수집
+  // -------------------------------------------------------------------------
+
+  function setNum(key, value) {
+    if (value === undefined || value === null || value === '') return;
+    const n = Number(value);
+    if (Number.isFinite(n) && n > 0) {
+      ctx[key] = n;
+      ctx.updatedAt = Date.now();
     }
-    if (bodyText && /"action"\s*:\s*"(buy|purchase|sell)"/i.test(bodyText)) {
-      return true;
-    }
-    return false;
   }
 
-  /**
-   * 캡처된 API 응답 분류 및 Content Script로 이벤트 전달
-   */
-  function inspectCapturedTraffic(method, url, requestBody, responseData) {
-    if (!url || typeof url !== 'string') return;
-    if (!url.includes('nexon.com') && !url.startsWith('/')) return;
-
-    const endpointKey = `${method.toUpperCase()} ${url.split('?')[0]}`;
-    state.capturedEndpoints.add(endpointKey);
-
-    const lowerUrl = url.toLowerCase();
-    if (lowerUrl.includes('search') || lowerUrl.includes('/buy')) {
-      state.lastSearchResponse = responseData;
-      state.lastTemplates.search = { url, method, requestBody };
-    } else if (
-      lowerUrl.includes('price') ||
-      lowerUrl.includes('market') ||
-      lowerUrl.includes('history') ||
-      lowerUrl.includes('complete')
-    ) {
-      state.lastMarketPriceResponse = responseData;
-      state.lastTemplates.marketPrice = { url, method, requestBody };
-    } else if (
-      lowerUrl.includes('wish') ||
-      lowerUrl.includes('favorite') ||
-      lowerUrl.includes('zzim')
-    ) {
-      state.lastWishlistResponse = responseData;
-      if (method.toUpperCase() === 'GET') {
-        state.lastTemplates.wishlistGet = { url, method };
-      } else {
-        state.lastTemplates.wishlistToggle = { url, method, requestBody };
-      }
-    }
-
-    window.dispatchEvent(
-      new CustomEvent('MAPLE_AUCTION_API_CAPTURED', {
-        detail: {
-          endpointKey,
-          capturedEndpoints: Array.from(state.capturedEndpoints),
-        },
-      })
-    );
+  function absorbParams(obj) {
+    if (!obj) return;
+    setNum('accountId', obj.accountId);
+    setNum('worldId', obj.worldId ?? obj.gameWorldId);
+    setNum('characterId', obj.characterId);
   }
 
-  // 1. window.fetch 후킹
-  const originalFetch = window.fetch;
-  window.fetch = async function (...args) {
-    const [input, init] = args;
-    const url = typeof input === 'string' ? input : input?.url || '';
-    const method = init?.method || (typeof input === 'object' && input?.method) || 'GET';
-    const bodyText = typeof init?.body === 'string' ? init.body : '';
-
-    // 브릿지가 트리거한 요청인 경우 결제/판매 여부 검사
-    if (init?.headers && init.headers['x-maple-mcp-bridge'] === '1') {
-      if (isForbiddenTransactionEndpoint(url, method, bodyText)) {
-        throw new Error(
-          '[SECURITY_BLOCK] MCP 브릿지를 통한 직접 구매/판매 API 호출은 차단되어 있습니다.'
-        );
-      }
+  function absorbHeaders(entries) {
+    for (const [k, v] of entries) {
+      const key = String(k).toLowerCase();
+      if (CAPTURE_HEADERS.includes(key) && v) ctx.headers[key] = String(v);
     }
+  }
 
-    const response = await originalFetch.apply(this, args);
+  function observeRequest(method, url, bodyText) {
+    let u;
     try {
-      const clone = response.clone();
-      const contentType = clone.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        clone
-          .json()
-          .then((data) => inspectCapturedTraffic(method, url, bodyText, data))
-          .catch(() => {});
-      }
+      u = new URL(url, location.href);
     } catch {
-      // ignore clone errors
+      return;
     }
-    return response;
+    if (u.origin !== API_ORIGIN) return;
+    capturedEndpoints.add(`${String(method || 'GET').toUpperCase()} ${u.pathname}`);
+
+    absorbParams(Object.fromEntries(u.searchParams.entries()));
+    // /v1/accounts/{accountId}/gameWorlds/{worldId}/...
+    const m = u.pathname.match(/\/accounts\/(\d+)\/gameWorlds\/(\d+)/);
+    if (m) {
+      setNum('accountId', m[1]);
+      setNum('worldId', m[2]);
+    }
+    if (bodyText && typeof bodyText === 'string' && bodyText[0] === '{') {
+      try {
+        absorbParams(JSON.parse(bodyText));
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  // fetch 후킹 (관찰만, 동작 변경 없음)
+  window.fetch = function (input, init) {
+    try {
+      const url = typeof input === 'string' ? input : input?.url || '';
+      const method = init?.method || input?.method || 'GET';
+      observeRequest(method, url, typeof init?.body === 'string' ? init.body : '');
+      const h = init?.headers;
+      if (h) absorbHeaders(h instanceof Headers ? h.entries() : Object.entries(h));
+    } catch {
+      // ignore
+    }
+    return originalFetch(input, init);
   };
 
-  // 2. XMLHttpRequest 후킹
+  // XHR 후킹 (웹 옥션은 XHR 사용)
   const origOpen = XMLHttpRequest.prototype.open;
   const origSend = XMLHttpRequest.prototype.send;
+  const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
 
   XMLHttpRequest.prototype.open = function (method, url, ...rest) {
     this.__mcpMethod = method;
     this.__mcpUrl = url;
     return origOpen.call(this, method, url, ...rest);
   };
-
+  XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+    try {
+      if (String(this.__mcpUrl || '').includes('api.mskr.nexon.com')) absorbHeaders([[name, value]]);
+    } catch {
+      // ignore
+    }
+    return origSetHeader.call(this, name, value);
+  };
   XMLHttpRequest.prototype.send = function (body) {
-    this.addEventListener('load', function () {
-      try {
-        const contentType = this.getResponseHeader('content-type') || '';
-        if (contentType.includes('application/json') && this.responseText) {
-          const data = JSON.parse(this.responseText);
-          inspectCapturedTraffic(
-            this.__mcpMethod || 'GET',
-            this.__mcpUrl || '',
-            typeof body === 'string' ? body : '',
-            data
-          );
-        }
-      } catch {
-        // ignore parse errors
-      }
-    });
+    try {
+      observeRequest(this.__mcpMethod, this.__mcpUrl, typeof body === 'string' ? body : '');
+    } catch {
+      // ignore
+    }
     return origSend.call(this, body);
   };
 
-  // 3. Content Script로부터 전달된 브릿지 명령 처리
+  // -------------------------------------------------------------------------
+  // 2. 화이트리스트 API 실행기
+  // -------------------------------------------------------------------------
+
+  function requireCtx(...keys) {
+    const missing = keys.filter((k) => !ctx[k]);
+    if (missing.length) {
+      const err = new Error(
+        `웹 옥션 세션 정보(${missing.join(', ')})를 아직 확보하지 못했습니다. 옥션 페이지를 새로고침(F5)하고 로그인 상태를 확인하세요.`
+      );
+      err.code = 'NOT_LOGGED_IN';
+      throw err;
+    }
+  }
+
+  function searchBody(p) {
+    const b = p?.body || {};
+    return {
+      worldId: ctx.worldId,
+      accountId: ctx.accountId,
+      page: b.page ?? 1,
+      limit: b.limit ?? 20,
+      sortType: b.sortType,
+      filters: b.filters || {},
+      saveRecentKeyword: false,
+      characterId: ctx.characterId,
+    };
+  }
+
+  function wishlistQuery() {
+    return { accountId: ctx.accountId, gameWorldId: ctx.worldId, characterId: ctx.characterId };
+  }
+
+  function requireTrade(p) {
+    const tradeSn = String(p?.tradeSn || '');
+    const subIdx = Number(p?.subIdx);
+    if (!/^[A-Za-z0-9_-]{10,}$/.test(tradeSn) || !Number.isInteger(subIdx) || subIdx < 0) {
+      throw new Error('찜 대상 매물 식별자(tradeSn/subIdx)가 올바르지 않습니다.');
+    }
+    return { tradeSn, subIdx };
+  }
+
+  /** 허용 작업 → 요청 정의. 여기에 없는 호출은 실행할 수 없다. */
+  const OPS = {
+    DAILY_LIMIT: () => ({ method: 'GET', path: '/daily-limit' }),
+    CHARACTER_INFO: () => {
+      requireCtx('accountId', 'worldId', 'characterId');
+      return {
+        method: 'GET',
+        path: '/character-info',
+        query: { accountId: ctx.accountId, worldId: ctx.worldId, characterId: ctx.characterId },
+      };
+    },
+    SEARCH_ACTIVE: (p) => {
+      requireCtx('accountId', 'worldId', 'characterId');
+      return { method: 'POST', path: '/items/searches/tool-tip', body: searchBody(p) };
+    },
+    SEARCH_SOLD: (p) => {
+      requireCtx('accountId', 'worldId', 'characterId');
+      return { method: 'POST', path: '/items/searches/sold/tool-tip', body: searchBody(p) };
+    },
+    WISHLIST_GET: () => {
+      requireCtx('accountId', 'worldId', 'characterId');
+      return { method: 'GET', path: '/wishlists', query: wishlistQuery() };
+    },
+    WISHLIST_ADD: (p) => {
+      requireCtx('accountId', 'worldId');
+      const t = requireTrade(p);
+      return {
+        method: 'POST',
+        path: '/wishlists',
+        body: { accountId: ctx.accountId, gameWorldId: ctx.worldId, tradeSn: t.tradeSn, subIdx: t.subIdx },
+      };
+    },
+    WISHLIST_REMOVE: (p) => {
+      requireCtx('accountId', 'worldId');
+      const t = requireTrade(p);
+      return {
+        method: 'DELETE',
+        path: '/wishlists',
+        query: { accountId: ctx.accountId, gameWorldId: ctx.worldId, tradeSn: t.tradeSn, subIdx: t.subIdx },
+      };
+    },
+  };
+
+  async function callApi(op, payload) {
+    const def = OPS[op];
+    if (!def) throw new Error(`허용되지 않은 API 작업입니다: ${op}`);
+    const spec = def(payload);
+
+    const url = new URL(API_BASE + spec.path);
+    for (const [k, v] of Object.entries(spec.query || {})) {
+      if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+    }
+    const headers = { accept: 'application/json, text/plain, */*', ...ctx.headers };
+    if (!headers['x-platform']) headers['x-platform'] = 'PC_WEB';
+    if (spec.body) headers['content-type'] = 'application/json';
+
+    const res = await originalFetch(url.toString(), {
+      method: spec.method,
+      credentials: 'include',
+      headers,
+      body: spec.body ? JSON.stringify(spec.body) : undefined,
+    });
+    const text = await res.text();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = null;
+      }
+    }
+    return { ok: res.ok, status: res.status, data, errorText: res.ok ? undefined : text.slice(0, 500) };
+  }
+
   window.addEventListener('MAPLE_AUCTION_BRIDGE_EXEC', async (event) => {
-    const { requestId, action, payload } = event.detail || {};
-    if (!requestId) return;
+    let req;
+    try {
+      req = JSON.parse(event.detail);
+    } catch {
+      return;
+    }
+    if (!req?.requestId) return;
 
     const reply = (result) => {
       window.dispatchEvent(
-        new CustomEvent('MAPLE_AUCTION_BRIDGE_RESULT', {
-          detail: { requestId, ...result },
-        })
+        new CustomEvent('MAPLE_AUCTION_BRIDGE_RESULT', { detail: JSON.stringify({ requestId: req.requestId, ...result }) })
       );
     };
 
     try {
-      if (action === 'GET_CAPTURED_STATE') {
+      if (req.op === 'GET_CONTEXT') {
         reply({
           ok: true,
-          capturedEndpoints: Array.from(state.capturedEndpoints),
-          lastSearchResponse: state.lastSearchResponse,
-          lastMarketPriceResponse: state.lastMarketPriceResponse,
-          lastWishlistResponse: state.lastWishlistResponse,
+          data: {
+            hasAccountId: Boolean(ctx.accountId),
+            hasWorldId: Boolean(ctx.worldId),
+            hasCharacterId: Boolean(ctx.characterId),
+            capturedHeaders: Object.keys(ctx.headers),
+            capturedEndpoints: Array.from(capturedEndpoints),
+            updatedAt: ctx.updatedAt,
+          },
         });
         return;
       }
-
-      if (action === 'TRIGGER_DOM_SEARCH') {
-        const itemName = payload?.itemName || '';
-        const inputEl =
-          document.querySelector('input[placeholder*="아이템명"]') ||
-          document.querySelector('input[type="text"]');
-
-        if (inputEl) {
-          const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
-            window.HTMLInputElement.prototype,
-            'value'
-          )?.set;
-          if (nativeInputValueSetter) {
-            nativeInputValueSetter.call(inputEl, itemName);
-          } else {
-            inputEl.value = itemName;
-          }
-          inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-          inputEl.dispatchEvent(new Event('change', { bubbles: true }));
-
-          // 필터 검색 버튼 클릭 또는 Enter 키 전송
-          const buttons = Array.from(document.querySelectorAll('button'));
-          const searchBtn = buttons.find(
-            (b) => b.textContent && b.textContent.includes('필터 검색')
-          );
-          if (searchBtn) {
-            searchBtn.click();
-          } else {
-            inputEl.dispatchEvent(
-              new KeyboardEvent('keydown', {
-                key: 'Enter',
-                code: 'Enter',
-                keyCode: 13,
-                which: 13,
-                bubbles: true,
-              })
-            );
-          }
-        }
-
-        // 네트워크 응답 대기 (최대 1.5초)
-        await new Promise((r) => setTimeout(r, 1500));
-        reply({
-          ok: true,
-          lastSearchResponse: state.lastSearchResponse,
-          lastMarketPriceResponse: state.lastMarketPriceResponse,
-        });
-        return;
-      }
-
-      reply({ ok: true });
+      reply(await callApi(req.op, req.payload));
     } catch (err) {
-      reply({ ok: false, error: String(err) });
+      reply({ ok: false, status: 0, code: err?.code || 'INTERNAL_ERROR', errorText: String(err?.message || err) });
     }
   });
 })();

@@ -4,7 +4,8 @@ import {
   MarketPriceParams,
   MarketPriceRecord,
   SearchAuctionParams,
-} from '../../shared/src/index.js';
+} from '@maple-auction/shared';
+import { buildActiveSearchBody, buildSoldSearchBody, compactName } from './normalizer.js';
 
 interface CacheEntry<T> {
   data: T;
@@ -24,22 +25,17 @@ export class AuctionSearchCache {
   }
 
   /**
-   * 기본 검색 키 생성 (아이템명 + 카테고리 + 월드 필터 기준)
-   * 세부 가격/스타포스/잠재 필터는 로컬 재필터링 엔진이 처리하여 일일 검색 100회 차감을 절약합니다.
+   * 캐시 키 = 웹 옥션에 실제로 보내는 요청 바디.
+   * (가격/스타포스/잠재 조건도 서버에서 필터링되므로 키에 포함된다.
+   *  이전 버전처럼 이름만으로 캐싱 후 로컬 재필터링하면, 첫 페이지 20건 안에서만 걸러져 결과가 틀어진다.)
    */
   public buildBaseSearchKey(params: SearchAuctionParams): string {
-    const name = params.itemName.trim().toLowerCase();
-    const exact = params.exactMatch ? '1' : '0';
     const world = params.currentWorldOnly ? '1' : '0';
-    const cat = params.category ?? 'ALL';
-    const sub = params.subCategory ?? 'ALL';
-    return `search:${name}|exact=${exact}|world=${world}|cat=${cat}|sub=${sub}`;
+    return `search:${JSON.stringify(buildActiveSearchBody(params))}|world=${world}`;
   }
 
   public buildMarketPriceKey(params: MarketPriceParams): string {
-    const name = params.itemName.trim().toLowerCase();
-    const exact = params.exactMatch ? '1' : '0';
-    return `price:${name}|exact=${exact}`;
+    return `price:${JSON.stringify(buildSoldSearchBody(params))}`;
   }
 
   public setSearchCache(
@@ -132,10 +128,11 @@ export class AuctionSearchCache {
    */
   public filterAndSortItems(items: AuctionItem[], params: SearchAuctionParams): AuctionItem[] {
     let filtered = items.filter((item) => {
-      if (params.exactMatch && item.itemName.trim() !== params.itemName.trim()) {
+      // 이름 매칭은 웹 옥션이 이미 수행. 정확히 일치 옵션만 띄어쓰기 무시하고 비교한다.
+      if (params.exactMatch && compactName(item.itemName) !== compactName(params.itemName)) {
         return false;
       }
-      if (!params.exactMatch && !item.itemName.includes(params.itemName.trim())) {
+      if (params.currentWorldOnly && item.isMyWorld === false) {
         return false;
       }
       if (params.minPrice !== undefined && item.price < params.minPrice) {
@@ -200,7 +197,7 @@ export class AuctionSearchCache {
     params: MarketPriceParams
   ): MarketPriceRecord[] {
     const filtered = records.filter((rec) => {
-      if (params.exactMatch && rec.itemName.trim() !== params.itemName.trim()) {
+      if (params.exactMatch && compactName(rec.itemName) !== compactName(params.itemName)) {
         return false;
       }
       if (params.minStarforce !== undefined && rec.starforce < params.minStarforce) {
@@ -215,7 +212,7 @@ export class AuctionSearchCache {
       return true;
     });
 
-    const limit = params.limit ?? 25;
+    const limit = params.limit ?? 20;
     return filtered.slice(0, limit);
   }
 
