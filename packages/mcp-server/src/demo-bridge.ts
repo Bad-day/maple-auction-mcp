@@ -77,6 +77,13 @@ export class DemoBridge {
         if (action === 'REMOVE_WISHLIST' && idx !== -1) list.splice(idx, 1);
         return ok({ raw: { items: list } });
       }
+      case 'GET_EQUIPPED':
+        return {
+          requestId: crypto.randomUUID(),
+          success: false,
+          error: { code: 'NOT_IMPLEMENTED', message: '데모 모드는 착용 장비 데이터를 제공하지 않습니다.' },
+          timestamp: Date.now(),
+        };
       case 'FOCUS_AND_HIGHLIGHT':
         return ok({
           focusedTabUrl: 'https://auction.maplestory.nexon.com/buy',

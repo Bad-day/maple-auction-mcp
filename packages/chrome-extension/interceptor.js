@@ -184,6 +184,10 @@
       requireCtx('accountId', 'worldId', 'characterId');
       return { method: 'POST', path: '/items/searches/sold/tool-tip', body: searchBody(p) };
     },
+    INVENTORY_EQUIPPED: () => {
+      requireCtx('accountId', 'worldId', 'characterId');
+      return { method: 'GET', path: '/inventory/equipped', query: wishlistQuery() };
+    },
     WISHLIST_GET: () => {
       requireCtx('accountId', 'worldId', 'characterId');
       return { method: 'GET', path: '/wishlists', query: wishlistQuery() };

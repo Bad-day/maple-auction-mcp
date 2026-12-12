@@ -435,6 +435,16 @@
           return;
         }
 
+        if (request.action === 'GET_EQUIPPED') {
+          const res = await callApi('INVENTORY_EQUIPPED', {});
+          if (!res.ok) {
+            sendResponse(apiError(rid, res, '착용 장비 조회'));
+            return;
+          }
+          ok({ raw: res.data });
+          return;
+        }
+
         if (request.action === 'GET_WISHLIST') {
           const res = await callApi('WISHLIST_GET', {});
           if (!res.ok) {
